@@ -7,7 +7,6 @@ use App\Domain\Events\DomainEvent;
 use App\Domain\Events\RecordDomainEvent;
 use App\Models\InventoryItem;
 use App\Models\Order;
-use App\Models\Product;
 use Illuminate\Support\Facades\DB;
 
 final class InventoryEventConsumer
@@ -18,7 +17,7 @@ final class InventoryEventConsumer
     {
         match ($event->name) {
             'OrderSubmitted' => $this->reserve($event),
-            'OrderVerified', 'PreparationStarted' => $this->finishReservation($event, 'consumed'),
+            'OrderVerified' => $this->finishReservation($event, 'consumed'),
             'OrderCancelled', 'OrderExpired', 'OrderRejected' => $this->finishReservation($event, 'released'),
             default => null,
         };
@@ -80,18 +79,18 @@ final class InventoryEventConsumer
             $ingredient = $ingredients->get($id);
             $ingredient->reserved_stock = (ProductAvailability::hundredths($ingredient->reserved_stock) + $quantity) / 100;
             $ingredient->save();
-            $this->storeReservation($order->id, 'ingredient', $id, $quantity / 100);
+            app(ReconcileIngredientStock::class)->handle($ingredient);
+            $this->storeReservation($order->id, $id, $quantity / 100);
         }
 
         $this->events->record($order, 'InventoryReserved', ['order_id' => $order->id], $event->correlationId);
     }
 
-    private function storeReservation(int $orderId, string $type, int $id, float $quantity): void
+    private function storeReservation(int $orderId, int $id, float $quantity): void
     {
         DB::table('stock_reservations')->insert([
             'order_id' => $orderId,
-            'resource_type' => $type,
-            'resource_id' => $id,
+            'inventory_item_id' => $id,
             'quantity' => $quantity,
             'status' => 'reserved',
             'created_at' => now(),
@@ -104,15 +103,12 @@ final class InventoryEventConsumer
         $reservations = DB::table('stock_reservations')
             ->where('order_id', $event->payload['order_id'])
             ->where('status', 'reserved')
-            ->orderBy('resource_type')
-            ->orderBy('resource_id')
+            ->orderBy('inventory_item_id')
             ->lockForUpdate()
             ->get();
 
         foreach ($reservations as $reservation) {
-            $resource = $reservation->resource_type === 'product'
-                ? Product::withTrashed()->lockForUpdate()->findOrFail($reservation->resource_id)
-                : InventoryItem::lockForUpdate()->findOrFail($reservation->resource_id);
+            $resource = InventoryItem::withTrashed()->lockForUpdate()->findOrFail($reservation->inventory_item_id);
 
             $quantity = (float) $reservation->quantity;
             $resource->reserved_stock = round((float) $resource->reserved_stock - $quantity, 2);
@@ -121,11 +117,8 @@ final class InventoryEventConsumer
                 $resource->current_stock = round((float) $resource->current_stock - $quantity, 2);
             }
 
-            if ($reservation->resource_type === 'product') {
-                $resource->is_available = $resource->current_stock > 0;
-            }
-
             $resource->save();
+            app(ReconcileIngredientStock::class)->handle($resource);
             DB::table('stock_reservations')->where('id', $reservation->id)->update(['status' => $newStatus, 'updated_at' => now()]);
         }
 

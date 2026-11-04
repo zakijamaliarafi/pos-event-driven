@@ -56,3 +56,17 @@ test('customer private channels are limited to orders from their device cookie',
     $this->withCookie('pos_device', $otherDeviceId)
         ->post('/broadcasting/auth', $request($ownOrder))->assertForbidden();
 });
+
+test('ingredient realtime channel is restricted to managers', function () {
+    foreach (['cashier', 'manager'] as $role) {
+        Role::findOrCreate($role, 'web');
+    }
+    $manager = User::factory()->create();
+    $manager->assignRole('manager');
+    $cashier = User::factory()->create();
+    $cashier->assignRole('cashier');
+    $request = ['socket_id' => '123.456', 'channel_name' => 'private-manager.inventory'];
+    $this->post('/broadcasting/auth', $request)->assertForbidden();
+    $this->actingAs($cashier)->post('/broadcasting/auth', $request)->assertForbidden();
+    $this->actingAs($manager)->post('/broadcasting/auth', $request)->assertOk();
+});

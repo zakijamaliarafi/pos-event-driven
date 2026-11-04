@@ -41,9 +41,8 @@ final class TransitionOrder
                 throw ValidationException::withMessages(['order' => __('orders.errors.not_ready_to_serve')]);
             }
 
-            $isPaid = DB::table('cash_payments')->where('order_id', $orderId)->exists();
-            $order->status = $isPaid ? 'completed' : 'awaiting_payment';
-            $this->events->record($order, $isPaid ? 'OrderCompleted' : 'OrderServed', ['order_id' => $order->id, 'order_number' => $order->order_number]);
+            $order->status = 'awaiting_payment';
+            $this->events->record($order, 'OrderServed', ['order_id' => $order->id, 'order_number' => $order->order_number]);
 
             return $order;
         });
@@ -54,7 +53,7 @@ final class TransitionOrder
         return DB::transaction(function () use ($orderId): Order {
             $order = Order::query()->lockForUpdate()->findOrFail($orderId);
 
-            if ($order->device_id === null || $order->status !== 'awaiting_verification' || ! DB::table('stock_reservations')->where('order_id', $orderId)->where('status', 'reserved')->exists()) {
+            if ($order->status !== 'awaiting_verification' || ! DB::table('stock_reservations')->where('order_id', $orderId)->where('status', 'reserved')->exists()) {
                 throw ValidationException::withMessages(['order' => __('orders.errors.not_ready_to_verify')]);
             }
 
@@ -70,7 +69,7 @@ final class TransitionOrder
         return DB::transaction(function () use ($orderId): Order {
             $order = Order::query()->lockForUpdate()->findOrFail($orderId);
 
-            if ($order->device_id === null || $order->status !== 'awaiting_verification') {
+            if ($order->status !== 'awaiting_verification') {
                 throw ValidationException::withMessages(['order' => __('orders.errors.cannot_reject')]);
             }
 
@@ -86,9 +85,7 @@ final class TransitionOrder
         return DB::transaction(function () use ($orderId): Order {
             $order = Order::query()->lockForUpdate()->findOrFail($orderId);
 
-            $cancellable = $order->device_id === null
-                ? in_array($order->status, ['awaiting_inventory', 'waiting_payment'], true)
-                : in_array($order->status, ['awaiting_inventory', 'awaiting_verification'], true);
+            $cancellable = in_array($order->status, ['awaiting_inventory', 'awaiting_verification'], true);
 
             if (! $cancellable || DB::table('cash_payments')->where('order_id', $orderId)->exists()) {
                 throw ValidationException::withMessages(['order' => __('orders.errors.cannot_cancel')]);
@@ -98,45 +95,6 @@ final class TransitionOrder
             $this->events->record($order, 'OrderCancelled', ['order_id' => $order->id]);
 
             return $order;
-        });
-    }
-
-    public function expire(int $orderId): void
-    {
-        DB::transaction(function () use ($orderId): void {
-            $order = Order::query()->lockForUpdate()->find($orderId);
-
-            if (! $order || $order->device_id !== null || ! in_array($order->status, ['awaiting_inventory', 'waiting_payment'], true) || ! $order->expires_at?->isPast() || DB::table('cash_payments')->where('order_id', $orderId)->exists()) {
-                return;
-            }
-
-            $order->status = 'expired';
-            $this->events->record($order, 'OrderExpired', ['order_id' => $order->id]);
-        });
-    }
-
-    public function backfillCustomerVerification(int $orderId): bool
-    {
-        return DB::transaction(function () use ($orderId): bool {
-            $order = Order::query()->lockForUpdate()->find($orderId);
-
-            if (! $order || $order->device_id === null || DB::table('cash_payments')->where('order_id', $orderId)->exists()) {
-                return false;
-            }
-
-            if ($order->status === 'waiting_payment') {
-                $order->status = 'awaiting_verification';
-                $eventName = 'OrderAwaitingVerification';
-            } elseif ($order->status === 'awaiting_inventory' && $order->expires_at !== null) {
-                $eventName = 'CustomerOrderDeadlineRemoved';
-            } else {
-                return false;
-            }
-
-            $order->expires_at = null;
-            $this->events->record($order, $eventName, ['order_id' => $order->id]);
-
-            return true;
         });
     }
 

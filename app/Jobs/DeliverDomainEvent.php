@@ -20,19 +20,13 @@ final class DeliverDomainEvent implements ShouldQueue
     /** @var array<int, int> */
     public array $backoff = [1, 5, 15, 30];
 
-    public ?string $deliveryId = null;
-
-    public function __construct(public string $eventId, ?string $deliveryId = null)
+    public function __construct(public string $eventId, public string $deliveryId)
     {
-        $this->deliveryId = $deliveryId;
         $this->onQueue(config('pos.domain_queue', 'domain'));
     }
 
     public function handle(ProcessDomainEvent $processor, DomainEventRecovery $recovery): void
     {
-        if ($this->deliveryId === null) {
-            return;
-        }
         $recovery->validateConfiguration();
 
         try {
@@ -44,8 +38,6 @@ final class DeliverDomainEvent implements ShouldQueue
 
     public function failed(?Throwable $exception): void
     {
-        if ($this->deliveryId !== null) {
-            app(DomainEventRecovery::class)->exhausted($this->eventId, $this->deliveryId, $exception);
-        }
+        app(DomainEventRecovery::class)->exhausted($this->eventId, $this->deliveryId, $exception);
     }
 }

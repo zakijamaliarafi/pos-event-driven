@@ -11,6 +11,13 @@ class InventoryItem extends Model
 {
     use HasFactory, SoftDeletes;
 
+    protected $attributes = [
+        'current_stock' => '0.00',
+        'reserved_stock' => '0.00',
+        'low_stock_threshold' => '0.00',
+        'version' => 0,
+    ];
+
     protected $fillable = [
         'name',
         'unit',

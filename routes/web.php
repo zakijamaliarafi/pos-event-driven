@@ -7,7 +7,7 @@ Route::get('/', function () {
     $user = Auth::user();
 
     if ($user->hasRole('cashier')) {
-        return redirect('/order/create');
+        return redirect('/cashier');
     }
 
     if ($user->hasRole('manager')) {
@@ -24,7 +24,7 @@ Route::get('/', function () {
 })->middleware('auth')->name('home');
 
 Route::middleware(['auth', 'role:cashier'])->group(function () {
-    Route::livewire('/order/create', 'pages::order.create')->name('order.create');
+    Route::livewire('/cashier', 'pages::cashier.payments')->name('cashier.payments');
 });
 
 Route::middleware(['auth', 'role:manager'])->group(function () {

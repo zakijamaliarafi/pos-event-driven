@@ -6,6 +6,7 @@ use App\Models\Product;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use Spatie\Permission\Models\Role;
@@ -25,6 +26,7 @@ function kitchenOrder(string $status, ?string $createdAt = null, ?string $projec
 {
     $order = Order::create([
         'order_number' => 'KITCHEN-'.fake()->unique()->numerify('############'),
+        'device_id' => (string) Str::uuid(),
         'status' => $status,
         'order_type' => 'dine_in',
         'table_number' => 3,

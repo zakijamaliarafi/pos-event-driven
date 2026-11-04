@@ -167,7 +167,8 @@ test('ingredient save failure rolls back and draft can be retried', function () 
         ->assertSet('showIngredientModal', true)->assertSet('ingredientName', 'Baru')->assertSet('ingredientStock', '12.25');
     expect($ingredient->fresh()->name)->toBe('Awal')->and($ingredient->fresh()->current_stock)->toBe('10.00')->and(DB::table('domain_outbox')->count())->toBe(0);
     $page->call('saveIngredient')->assertHasNoErrors()->assertSet('showIngredientModal', false);
-    expect($ingredient->fresh()->name)->toBe('Baru')->and(DB::table('domain_outbox')->count())->toBe(1);
+    expect($ingredient->fresh()->name)->toBe('Baru')->and(DB::table('domain_outbox')->where('event_name', 'IngredientUpdated')->count())->toBe(1)
+        ->and(DB::table('domain_outbox')->where('event_name', 'IngredientStockChanged')->count())->toBe(1);
 });
 
 test('deleted ingredient keeps draft with a useful error', function () {

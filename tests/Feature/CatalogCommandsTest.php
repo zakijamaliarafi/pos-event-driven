@@ -170,7 +170,7 @@ test('whole recipe replacement changes all components atomically with one normal
         ]);
     app(ProcessDomainEvent::class)->process($event->id);
     app(ProcessDomainEvent::class)->process($event->id);
-    expect(DB::table('domain_event_receipts')->where('event_id', $event->id)->count())->toBe(4)
+    expect(DB::table('domain_event_receipts')->where('event_id', $event->id)->count())->toBe(5)
         ->and(DB::table('domain_outbox')->find($event->id)->processed_at)->not->toBeNull();
 });
 
@@ -235,7 +235,7 @@ test('recipe replacement preserves existing order snapshots and ingredient reser
     $order = app(SubmitOrder::class)->handle([
         'order_type' => 'takeaway', 'customer_name' => 'Recipe Customer',
         'cart' => [['id' => $product->id, 'qty' => 2]],
-    ], idempotencyKey: (string) Str::uuid());
+    ], idempotencyKey: (string) Str::uuid(), deviceId: '11111111-1111-4111-8111-111111111111');
     app(ProcessDomainEvent::class)->process(DB::table('domain_outbox')->where('event_name', 'OrderSubmitted')->value('id'));
     $snapshot = $order->items()->sole()->recipe_snapshot;
     $reserved = $ingredient->fresh()->reserved_stock;

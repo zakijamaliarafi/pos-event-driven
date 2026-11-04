@@ -280,11 +280,9 @@ test('tracking represents every order status with accurate next actions', functi
     ['preparing', 'Menu Anda sedang disiapkan.'],
     ['ready', 'Menu siap dan akan disajikan'],
     ['awaiting_payment', 'Pesanan sudah disajikan. Bayar tunai'],
-    ['waiting_payment', 'Pesanan lama ini menunggu pembayaran tunai di muka'],
     ['completed', 'Pembayaran telah dicatat.'],
     ['rejected', 'Pesanan ditolak.'],
     ['cancelled', 'Pesanan dibatalkan.'],
-    ['expired', 'Pesanan kedaluwarsa.'],
 ]);
 
 test('late cancellation failures stay inside tracking and realtime refresh preserves the draft', function () {

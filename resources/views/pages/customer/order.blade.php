@@ -18,7 +18,7 @@ use Livewire\Component;
 new class extends Component {
     use RecoversOrderSubmissions;
 
-    private const TERMINAL_STATUSES = ['completed', 'rejected', 'expired', 'cancelled'];
+    private const TERMINAL_STATUSES = ['completed', 'rejected', 'cancelled'];
 
     #[Locked]
     public string $deviceId = '';
@@ -152,7 +152,7 @@ new class extends Component {
 
     protected function submissionActor(): array
     {
-        return ['cashierId' => null, 'deviceId' => $this->deviceId];
+        return ['deviceId' => $this->deviceId];
     }
 
     protected function showPreviousSubmission(Order $order): void

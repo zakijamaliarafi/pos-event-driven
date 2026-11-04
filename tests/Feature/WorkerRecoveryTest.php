@@ -7,8 +7,8 @@ use App\Domain\Orders\OrderNotificationConsumer;
 use App\Domain\Orders\RecordCashPayment;
 use App\Domain\Orders\SubmitOrder;
 use App\Domain\Orders\TransitionOrder;
+use App\Jobs\DeliverBroadcast;
 use App\Jobs\DeliverDomainEvent;
-use App\Jobs\DeliverOrderBroadcast;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\User;
@@ -36,9 +36,9 @@ test('broadcast delivery locks its intent across publication without locking unr
 
     try {
         foreach ([$firstId, $otherId] as $index => $id) {
-            DB::table('order_broadcast_outbox')->insert([
+            DB::table('broadcast_outbox')->insert([
                 'id' => $id, 'source_event_id' => (string) Str::uuid(),
-                'order_id' => $index + 1, 'projection_version' => 1,
+                'message_key' => 'probe:'.$id, 'event_name' => 'order.changed',
                 'broadcast_connection' => 'reverb', 'channels' => '["private-staff.orders"]',
                 'payload' => '{}', 'created_at' => now(),
             ]);
@@ -49,9 +49,9 @@ test('broadcast delivery locks its intent across publication without locking unr
             $probe->beginTransaction();
 
             try {
-                expect(fn () => $probe->table('order_broadcast_outbox')->where('id', $firstId)->lock('for update nowait')->first())
+                expect(fn () => $probe->table('broadcast_outbox')->where('id', $firstId)->lock('for update nowait')->first())
                     ->toThrow(QueryException::class);
-                expect($probe->table('order_broadcast_outbox')->where('id', $otherId)->lock('for update nowait')->first()->id)
+                expect($probe->table('broadcast_outbox')->where('id', $otherId)->lock('for update nowait')->first()->id)
                     ->toBe($otherId);
             } finally {
                 $probe->rollBack();
@@ -59,12 +59,12 @@ test('broadcast delivery locks its intent across publication without locking unr
         });
         $factory = Mockery::mock(Factory::class);
         $factory->shouldReceive('connection')->with('reverb')->once()->andReturn($broadcaster);
-        $job = new DeliverOrderBroadcast($firstId);
+        $job = new DeliverBroadcast($firstId);
         $job->handle($factory);
         $job->handle($factory);
 
-        expect(DB::table('order_broadcast_outbox')->where('id', $firstId)->value('sent_at'))->not->toBeNull()
-            ->and(DB::table('order_broadcast_outbox')->where('id', $otherId)->value('sent_at'))->toBeNull();
+        expect(DB::table('broadcast_outbox')->where('id', $firstId)->value('sent_at'))->not->toBeNull()
+            ->and(DB::table('broadcast_outbox')->where('id', $otherId)->value('sent_at'))->toBeNull();
     } finally {
         DB::purge('broadcast_probe');
         Artisan::call('migrate:fresh', ['--force' => true, '--no-interaction' => true]);
@@ -82,7 +82,7 @@ test('Redis broadcast delivery recovers after publication fails without repeatin
         $order = app(SubmitOrder::class)->handle([
             'order_type' => 'takeaway', 'customer_name' => 'Broadcast recovery',
             'cart' => [['id' => $product->id, 'qty' => 1]],
-        ], idempotencyKey: (string) Str::uuid());
+        ], idempotencyKey: (string) Str::uuid(), deviceId: '11111111-1111-4111-8111-111111111111');
         drainRecoveryQueue($queue);
         $receipts = DB::table('domain_event_receipts')->count();
         $fail = true;
@@ -99,27 +99,27 @@ test('Redis broadcast delivery recovers after publication fails without repeatin
         $factory->shouldReceive('connection')->with('reverb')->andReturn($broadcaster);
         app()->instance(Factory::class, $factory);
 
-        Artisan::call('orders:dispatch-broadcasts');
+        Artisan::call('broadcasts:dispatch');
         Artisan::call('queue:work', ['connection' => 'redis', '--queue' => $queue, '--once' => true]);
-        expect(DB::table('order_broadcast_outbox')->whereNotNull('last_error')->count())->toBe(1)
-            ->and(DB::table('order_broadcast_outbox')->whereNotNull('sent_at')->count())->toBe(0);
+        expect(DB::table('broadcast_outbox')->whereNotNull('last_error')->count())->toBe(1)
+            ->and(DB::table('broadcast_outbox')->whereNotNull('sent_at')->count())->toBe(0);
 
         // Lose the remaining Redis jobs as well: MySQL must remain sufficient for recovery.
         Queue::connection('redis')->clear($queue);
         $fail = false;
         $this->travel(61)->seconds();
-        Artisan::call('orders:dispatch-broadcasts');
-        $count = DB::table('order_broadcast_outbox')->count();
+        Artisan::call('broadcasts:dispatch');
+        $count = DB::table('broadcast_outbox')->count();
 
         for ($index = 0; $index < $count; $index++) {
             Artisan::call('queue:work', ['connection' => 'redis', '--queue' => $queue, '--once' => true]);
         }
 
         expect($publications)->toBe($count)
-            ->and(DB::table('order_broadcast_outbox')->whereNull('sent_at')->count())->toBe(0)
-            ->and(DB::table('order_broadcast_outbox')->whereNotNull('last_error')->count())->toBe(0)
+            ->and(DB::table('broadcast_outbox')->whereNull('sent_at')->count())->toBe(0)
+            ->and(DB::table('broadcast_outbox')->whereNotNull('last_error')->count())->toBe(0)
             ->and(DB::table('domain_event_receipts')->count())->toBe($receipts)
-            ->and($order->fresh()->status)->toBe('waiting_payment')
+            ->and($order->fresh()->status)->toBe('awaiting_verification')
             ->and($ingredient->fresh()->current_stock)->toBe('2.00')
             ->and($ingredient->fresh()->reserved_stock)->toBe('1.00');
     } finally {
@@ -143,17 +143,17 @@ test('Redis worker recovers the full order workflow after an outage without dupl
             'table_number' => 2,
             'customer_name' => 'Recovery customer',
             'cart' => [['id' => $product->id, 'qty' => 1]],
-        ], idempotencyKey: (string) Str::uuid());
+        ], idempotencyKey: (string) Str::uuid(), deviceId: '11111111-1111-4111-8111-111111111111');
 
         Artisan::call('domain:dispatch-outbox');
         expect($order->fresh()->status)->toBe('awaiting_inventory')
             ->and(DB::table('domain_outbox')->whereNull('processed_at')->count())->toBe(1);
 
         drainRecoveryQueue($queue);
-        expect($order->fresh()->status)->toBe('waiting_payment')
+        expect($order->fresh()->status)->toBe('awaiting_verification')
             ->and($ingredient->fresh()->reserved_stock)->toBe('1.00');
 
-        app(RecordCashPayment::class)->handle($order->id, $cashier->id, 'recovery-cash');
+        app(TransitionOrder::class)->verify($order->id);
         drainRecoveryQueue($queue);
         expect($order->fresh()->status)->toBe('pending');
 
@@ -164,8 +164,10 @@ test('Redis worker recovers the full order workflow after an outage without dupl
         app(TransitionOrder::class)->complete($order->id);
         drainRecoveryQueue($queue);
 
+        app(RecordCashPayment::class)->handle($order->id, $cashier->id, 'recovery-cash');
+        drainRecoveryQueue($queue);
         $submittedId = DB::table('domain_outbox')->where('event_name', 'OrderSubmitted')->value('id');
-        DeliverDomainEvent::dispatch($submittedId)->onConnection('redis')->onQueue($queue);
+        DeliverDomainEvent::dispatch($submittedId, (string) Str::uuid())->onConnection('redis')->onQueue($queue);
         Artisan::call('queue:work', ['connection' => 'redis', '--queue' => $queue, '--once' => true, '--tries' => 1]);
 
         expect(Order::findOrFail($order->id)->status)->toBe('completed')
@@ -289,7 +291,7 @@ test('Redis domain jobs exhaust five attempts per cycle and stop until an operat
 
         // Repair the missing aggregate dependency, keeping the event payload unchanged.
         DB::table('orders')->insert([
-            'id' => 999999, 'order_number' => 'RECOVERY-'.Str::uuid(), 'status' => 'cancelled',
+            'device_id' => (string) Str::uuid(), 'id' => 999999, 'order_number' => 'RECOVERY-'.Str::uuid(), 'status' => 'cancelled',
             'customer_name' => 'Restored order', 'total_amount' => 0, 'version' => 1,
             'created_at' => now(), 'updated_at' => now(),
         ]);
@@ -299,7 +301,7 @@ test('Redis domain jobs exhaust five attempts per cycle and stop until an operat
         Artisan::call('queue:work', ['connection' => 'redis', '--queue' => $queue, '--once' => true]);
         expect(DB::table('domain_outbox')->where('id', $id)->value('processed_at'))->not->toBeNull()
             ->and(DB::table('domain_outbox')->where('id', $id)->value('last_error'))->toBeNull()
-            ->and(DB::table('domain_event_receipts')->where('event_id', $id)->count())->toBe(4);
+            ->and(DB::table('domain_event_receipts')->where('event_id', $id)->count())->toBe(5);
     } finally {
         $this->travelBack();
         Queue::connection('redis')->clear($queue);
@@ -376,7 +378,7 @@ test('delivery identity is rechecked between committed consumers and before fina
         (new DeliverDomainEvent($id, $oldDelivery))->failed(new RuntimeException('Stale boundary callback'));
         expect(DB::table('domain_outbox')->where('id', $id)->value('failed_cycles'))->toBe(0);
         app(ProcessDomainEvent::class)->process($id, $newDelivery);
-        expect(DB::table('domain_event_receipts')->where('event_id', $id)->count())->toBe(4)
+        expect(DB::table('domain_event_receipts')->where('event_id', $id)->count())->toBe(5)
             ->and(DB::table('domain_outbox')->where('id', $id)->value('processed_at'))->not->toBeNull();
     } finally {
         $enabled = false;

@@ -12,7 +12,7 @@
         @vite(['resources/css/app.css', 'resources/js/app.js'])
         @fluxAppearance
 
-        @if (auth()->check() && request()->routeIs('order.create', 'kitchen.view', 'waiter.view', 'dashboard.revenue'))
+        @if (auth()->check() && request()->routeIs('cashier.payments', 'kitchen.view', 'waiter.view', 'dashboard.revenue'))
             @vite('resources/js/realtime.js')
         @endif
 

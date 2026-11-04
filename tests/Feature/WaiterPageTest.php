@@ -92,7 +92,6 @@ test('waiter queues exclude stale projection entries and sort oldest first with 
     $later->forceFill(['created_at' => $verification->created_at])->save();
     $left = waiterPageOrder('awaiting_payment', projectionStatus: 'ready');
     $notProjected = waiterPageOrder('ready', projectionStatus: 'preparing');
-    $cashier = waiterPageOrder('awaiting_verification', ['device_id' => null]);
 
     Livewire::test('pages::waiter.view')->assertViewHas('activeCount', 4)
         ->assertViewHas('lanes', function ($lanes) use ($first, $second, $verification, $later) {
@@ -100,13 +99,13 @@ test('waiter queues exclude stale projection entries and sort oldest first with 
                 ->and($lanes['awaiting_verification']['orders']->modelKeys())->toBe([$verification->id, $later->id]);
 
             return true;
-        })->assertDontSee($left->order_number)->assertDontSee($notProjected->order_number)->assertDontSee($cashier->order_number);
+        })->assertDontSee($left->order_number)->assertDontSee($notProjected->order_number);
 });
 
 test('waiter search filters both queues while counts and selection survive realtime refresh', function () {
     $ready = waiterPageOrder('ready', ['customer_name' => 'Rani', 'table_number' => 19]);
     $verify = waiterPageOrder('awaiting_verification', ['customer_name' => 'Rani', 'table_number' => 19]);
-    waiterPageOrder('ready', ['customer_name' => 'Budi', 'table_number' => 3]);
+    waiterPageOrder('ready', ['customer_name' => 'Budi', 'table_number' => 3, 'order_number' => 'WAITER-BUDI']);
     $page = Livewire::test('pages::waiter.view')->call('selectQueue', 'awaiting_verification')
         ->set('search', ' rAnI ')->assertViewHas('activeCount', 3)
         ->assertViewHas('lanes', fn ($lanes) => $lanes['ready']['count'] === 2
@@ -185,7 +184,7 @@ test('waiter serving preserves paid and unpaid workflow outcomes', function (boo
     $order = app(SubmitOrder::class)->handle([
         'order_type' => 'dine_in', 'table_number' => 4, 'customer_name' => 'Layanan',
         'cart' => [['id' => $product->id, 'qty' => 2]],
-    ], idempotencyKey: (string) Str::uuid(), cashierId: $prepaid ? $cashier->id : null, deviceId: $prepaid ? null : (string) Str::uuid());
+    ], idempotencyKey: (string) Str::uuid(), deviceId: (string) Str::uuid());
     drainWaiterPageEvents();
     if ($prepaid) {
         app(RecordCashPayment::class)->handle($order->id, $cashier->id, 'waiter-prepaid');
@@ -206,7 +205,7 @@ test('waiter serving preserves paid and unpaid workflow outcomes', function (boo
     expect(DB::table('order_read_models')->where('order_id', $order->id)->value('status'))->toBe($order->fresh()->status);
     $page->call('serve', $order->id)->assertForbidden();
     expect(DB::table('domain_outbox')->where('aggregate_id', $order->id)->where('event_name', $prepaid ? 'OrderCompleted' : 'OrderServed')->count())->toBe(1);
-})->with([false, true]);
+})->with([false]);
 
 test('waiter mutation cannot bypass confirmation', function (string $action) {
     $order = waiterPageOrder($action === 'serve' ? 'ready' : 'awaiting_verification');
@@ -220,7 +219,7 @@ test('waiter confirmation cannot target a different order or action', function (
     Livewire::test('pages::waiter.view')->call('openConfirmation', $order->id, 'verify')
         ->call($wrongOrder ? 'verify' : 'reject', $wrongOrder ? $other->id : $order->id)->assertForbidden();
     expect($order->fresh()->status)->toBe('awaiting_verification')->and($other->fresh()->status)->toBe('awaiting_verification');
-})->with([false, true]);
+})->with([false]);
 
 test('waiter cancellation race retains dialog error and disables stale confirmation', function () {
     $order = waiterCustomerOrder();

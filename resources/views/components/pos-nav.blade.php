@@ -13,7 +13,7 @@
         </a>
         @auth
         <nav id="pos-navigation" x-cloak x-bind:class="navigationOpen ? 'flex' : 'hidden'" class="order-3 w-full min-w-0 flex-col items-stretch gap-2 border-t border-pos-border pt-3 text-sm font-medium text-pos-muted *:inline-flex *:min-h-11 *:shrink-0 *:items-center lg:order-none lg:flex lg:w-auto lg:flex-1 lg:flex-row lg:items-center lg:gap-4 lg:border-0 lg:pt-0" aria-label="Navigasi utama">
-                @if(auth()->user()->hasRole('cashier')) <a class="hover:text-pos-link" href="{{ route('order.create') }}">Kasir</a> @endif
+                @if(auth()->user()->hasRole('cashier')) <a class="hover:text-pos-link" href="{{ route('cashier.payments') }}">Kasir</a> @endif
                 @if(auth()->user()->hasRole('manager'))
                     @foreach(['dashboard.revenue' => 'Dasbor', 'menu.ingredient' => 'Bahan', 'menu.recipes' => 'Resep', 'menu.category' => 'Kategori', 'menu.menu' => 'Produk', 'menu.discount' => 'Diskon'] as $route => $label)
                         <a href="{{ route($route) }}" @if($pageUrl === route($route)) aria-current="page" @endif class="rounded-lg px-3 py-2 {{ $pageUrl === route($route) ? 'bg-pos-action font-semibold text-pos-action-foreground' : 'hover:bg-pos-soft hover:text-pos-link' }}">{{ $label }}</a>
@@ -29,22 +29,8 @@
                 <flux:icon.sun class="hidden size-5 dark:block" />
             </flux:button>
             @auth
-                @php($unreadCount = auth()->user()->unreadNotifications()->count())
-                <flux:dropdown position="bottom" align="end">
-                    <flux:button square aria-label="Notifikasi ({{ $unreadCount }})" class="relative border-pos-border-strong bg-pos-surface text-pos-ink hover:bg-pos-soft" data-test="notifications-toggle">
-                        <flux:icon.bell variant="mini" class="size-5" />
-                        @if($unreadCount > 0)
-                            <span class="absolute -right-1 -top-1 flex min-w-5 items-center justify-center rounded-full bg-blue-600 px-1 text-xs font-semibold text-white" aria-hidden="true" data-test="notifications-count">{{ $unreadCount }}</span>
-                        @endif
-                    </flux:button>
-                    <div popover class="w-72 max-w-[calc(100vw-2rem)] space-y-2 rounded-xl border border-pos-border bg-pos-surface p-4 text-pos-ink shadow-lg" data-test="notifications-panel">
-                        @forelse(auth()->user()->unreadNotifications()->latest()->limit(5)->get() as $alert)
-                            <p class="border-b border-pos-border pb-2 text-xs"><strong class="block text-pos-link">{{ $alert->data['title'] }}</strong>{{ $alert->data['message'] }}</p>
-                        @empty
-                            <p class="text-xs text-pos-muted">Belum ada notifikasi baru.</p>
-                        @endforelse
-                    </div>
-                </flux:dropdown>
+                @if(auth()->user()->hasRole('manager'))<span data-manager-inventory hidden></span>@endif
+                <livewire:notification-bell />
                 <flux:dropdown position="bottom" align="end">
                     <flux:button icon="user" square aria-label="Menu pengguna" class="border-pos-border-strong bg-pos-surface text-pos-ink hover:bg-pos-soft" data-test="user-menu-toggle" />
                     <flux:menu class="max-w-[calc(100vw-2rem)] border-pos-border bg-pos-surface text-pos-ink">

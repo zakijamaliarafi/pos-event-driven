@@ -25,10 +25,7 @@ final class RecordCashPayment
                 return $order;
             }
 
-            $cashierSale = $order->device_id === null && $order->status === 'waiting_payment' && ! $order->expires_at?->isPast();
-            $servedCustomerOrder = $order->device_id !== null && $order->status === 'awaiting_payment';
-
-            if (! $cashierSale && ! $servedCustomerOrder) {
+            if ($order->status !== 'awaiting_payment') {
                 throw ValidationException::withMessages(['payment' => __('orders.errors.not_awaiting_payment')]);
             }
 

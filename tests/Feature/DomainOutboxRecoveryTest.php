@@ -8,6 +8,7 @@ use App\Domain\Orders\OrderEventConsumer;
 use App\Domain\Orders\OrderProjectionConsumer;
 use App\Domain\Orders\RecordCashPayment;
 use App\Domain\Orders\SubmitOrder;
+use App\Domain\Orders\TransitionOrder;
 use App\Jobs\DeliverDomainEvent;
 use App\Models\Product;
 use App\Models\User;
@@ -125,7 +126,7 @@ test('lost job redispatch reuses the delivery ID without consuming failure cycle
     $first->failed(new RuntimeException('Stale failure after success'));
     expect(recoveryRow($id)->processed_at)->not->toBeNull()
         ->and(recoveryRow($id)->last_error)->toBeNull()
-        ->and(DB::table('domain_event_receipts')->count())->toBe(4);
+        ->and(DB::table('domain_event_receipts')->count())->toBe(5);
 });
 
 test('enqueue failure rolls back dispatch bookkeeping for both initial and lost deliveries', function (bool $redispatch) {
@@ -196,7 +197,7 @@ test('manual retry preserves receipts and error history and invalidates all earl
         ->and(recoveryRow($id)->last_error)->toBeNull()
         ->and(recoveryRow($id)->last_failed_at)->toBeNull()
         ->and(recoveryRow($id)->last_failed_consumer)->toBeNull()
-        ->and(DB::table('domain_event_receipts')->count())->toBe(4);
+        ->and(DB::table('domain_event_receipts')->count())->toBe(5);
     Log::shouldHaveReceived('notice')->once()->withArgs(fn ($message, $context) => $context['reason'] === 'Fixed payload handler');
 });
 
@@ -216,7 +217,7 @@ test('partial inventory effects survive quarantine and resume without duplicate 
     $ingredient = $product->recipes()->first()->inventoryItem;
     $order = app(SubmitOrder::class)->handle([
         'order_type' => 'takeaway', 'customer_name' => 'Partial recovery', 'cart' => [['id' => $product->id, 'qty' => 1]],
-    ], idempotencyKey: (string) Str::uuid());
+    ], idempotencyKey: (string) Str::uuid(), deviceId: '11111111-1111-4111-8111-111111111111');
     $id = DB::table('domain_outbox')->where('event_name', 'OrderSubmitted')->value('id');
     // A projection insert fails after inventory and order consumers have committed.
     config(['broadcasting.default' => str_repeat('x', 51)]);
@@ -234,7 +235,7 @@ test('partial inventory effects survive quarantine and resume without duplicate 
     }
     expect(recoveryRow($id)->quarantined_at)->not->toBeNull()
         ->and(DB::table('domain_event_receipts')->where('event_id', $id)->count())->toBe(2)
-        ->and(DB::table('order_broadcast_outbox')->count())->toBe(0);
+        ->and(DB::table('broadcast_outbox')->count())->toBe(0);
     config(['broadcasting.default' => null]);
     $this->artisan('domain:retry-event', ['eventId' => $id, '--reason' => 'Corrected broadcaster configuration'])->assertSuccessful();
     $job = recoveryJob($id);
@@ -245,7 +246,7 @@ test('partial inventory effects survive quarantine and resume without duplicate 
         ->and(DB::table('stock_reservations')->count())->toBe(1)
         ->and(DB::table('cash_payments')->count())->toBe(0)
         ->and(DB::table('notifications')->count())->toBe(0)
-        ->and(DB::table('order_broadcast_outbox')->count())->toBe(1);
+        ->and(DB::table('broadcast_outbox')->count())->toBe(1);
 });
 
 test('manual retry rejects missing reasons and nonquarantined missing or processed events', function () {
@@ -291,7 +292,7 @@ test('status JSON exposes filtered recovery details receipts and global summary 
         ->and($output['events'])->toHaveCount(1)
         ->and($output['events'][0]['id'])->toBe($quarantined)
         ->and($output['events'][0]['completed_consumers'])->toBe([InventoryEventConsumer::class])
-        ->and($output['events'][0]['missing_consumers'])->toHaveCount(3);
+        ->and($output['events'][0]['missing_consumers'])->toHaveCount(4);
     foreach (['pending', 'retrying', 'blocked', 'quarantined', 'processed'] as $state) {
         $this->artisan('domain:outbox-status', ['--status' => $state, '--json' => true])->assertSuccessful();
     }
@@ -304,25 +305,6 @@ test('status command validates filters limits and event identifiers', function (
         $this->artisan('domain:outbox-status', ['--limit' => $limit])->assertFailed();
     }
     $this->artisan('domain:outbox-status', ['eventId' => (string) Str::uuid()])->assertFailed();
-});
-
-test('legacy queued jobs exit safely and old pending rows remain recoverable', function () {
-    $id = recoveryEvent();
-    DB::table('domain_outbox')->where('id', $id)->update([
-        'dispatched_at' => now()->subMinutes(2), 'attempts' => 65535, 'last_error' => 'Historical failure',
-    ]);
-    $legacy = new DeliverDomainEvent($id);
-    unset($legacy->deliveryId);
-    $legacy = unserialize(serialize($legacy));
-    expect($legacy->deliveryId)->toBeNull();
-    runRecoveryJob($legacy);
-    $legacy->failed(new RuntimeException('Legacy callback'));
-    expect(recoveryRow($id)->last_error)->toBe('Historical failure')
-        ->and(recoveryRow($id)->failed_cycles)->toBe(0);
-    $job = recoveryJob($id);
-    expect(recoveryRow($id)->attempts)->toBe(65536);
-    runRecoveryJob($job);
-    expect(recoveryRow($id)->processed_at)->not->toBeNull();
 });
 
 test('invalid retry configuration cannot silently disable recovery or create rapid loops', function (array $settings) {
@@ -346,12 +328,27 @@ test('payment handoff recovers without duplicate cash payment stock use or kitch
     User::factory()->create()->assignRole('kitchen');
     $order = app(SubmitOrder::class)->handle([
         'order_type' => 'takeaway', 'customer_name' => 'Payment recovery', 'cart' => [['id' => $product->id, 'qty' => 1]],
-    ], idempotencyKey: (string) Str::uuid());
+    ], idempotencyKey: (string) Str::uuid(), deviceId: '11111111-1111-4111-8111-111111111111');
     for ($pass = 0; $pass < 5; $pass++) {
         foreach (DB::table('domain_outbox')->whereNull('processed_at')->orderBy('sequence')->pluck('id') as $eventId) {
             app(ProcessDomainEvent::class)->process($eventId);
         }
     }
+    $drain = function (): void {
+        for ($pass = 0; $pass < 10; $pass++) {
+            foreach (DB::table('domain_outbox')->whereNull('processed_at')->orderBy('sequence')->pluck('id') as $eventId) {
+                app(ProcessDomainEvent::class)->process($eventId);
+            }
+        }
+    };
+    $transitions = app(TransitionOrder::class);
+    $transitions->verify($order->id);
+    $drain();
+    $transitions->startPreparation($order->id);
+    $drain();
+    $transitions->markReady($order->id);
+    $transitions->complete($order->id);
+    $drain();
     app(RecordCashPayment::class)->handle($order->id, $cashier->id, 'recovery-payment-key');
     $id = DB::table('domain_outbox')->where('event_name', 'CashPaymentRecorded')->value('id');
     config(['broadcasting.default' => str_repeat('x', 51)]);
@@ -372,12 +369,12 @@ test('payment handoff recovers without duplicate cash payment stock use or kitch
     }
     app(RecordCashPayment::class)->handle($order->id, $cashier->id, 'recovery-payment-key');
     runRecoveryJob($job);
-    expect($order->fresh()->status)->toBe('pending')
+    expect($order->fresh()->status)->toBe('completed')
         ->and(DB::table('cash_payments')->count())->toBe(1)
         ->and((float) DB::table('cash_payments')->value('amount'))->toBe(12000.0)
         ->and(DB::table('domain_outbox')->where('event_name', 'OrderPaid')->count())->toBe(1)
         ->and(DB::table('notifications')->count())->toBe(1)
-        ->and($ingredient->fresh()->current_stock)->toBe('5.00')
-        ->and($ingredient->fresh()->reserved_stock)->toBe('1.00')
+        ->and($ingredient->fresh()->current_stock)->toBe('4.00')
+        ->and($ingredient->fresh()->reserved_stock)->toBe('0.00')
         ->and(DB::table('domain_outbox')->whereNull('processed_at')->count())->toBe(0);
 });

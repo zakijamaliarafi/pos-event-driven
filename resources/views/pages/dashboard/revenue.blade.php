@@ -109,6 +109,7 @@ new class extends Component
 <div class="min-h-screen bg-pos-canvas text-pos-ink">
     <x-pos-nav />
     <main class="mx-auto flex w-full min-w-0 max-w-7xl flex-col gap-5 px-5 py-5 sm:gap-6 sm:py-6">
+        <livewire:low-stock-panel />
         <div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
             <div class="min-w-0">
                 <h1 class="text-3xl font-bold tracking-tight">Dasbor penjualan</h1>
@@ -133,6 +134,9 @@ new class extends Component
             <div class="grid items-start gap-5 sm:gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
                 <section class="min-w-0 rounded-2xl border border-pos-border bg-pos-surface p-5 shadow-sm sm:p-6" aria-labelledby="order-trend-heading">
                     <h2 id="order-trend-heading" class="text-lg font-bold">Tren pesanan</h2>
+                    @if($orderCount === 0)
+                        <p class="mt-2 text-sm text-pos-muted">Belum ada pesanan dibayar pada periode ini. Grafik menampilkan nilai nol.</p>
+                    @endif
                     <p class="mt-1 text-sm text-pos-muted">Pesanan dibayar {{ in_array($range, ['week', 'month'], true) ? 'per hari' : 'per jam' }}.</p>
                     <div class="mt-4 min-w-0" data-test="order-trend">
                         @foreach($trendCharts as $variant => $chart)

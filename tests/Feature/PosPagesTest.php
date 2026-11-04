@@ -40,7 +40,7 @@ test('each staff role can render its POS page', function (string $role, string $
         ->assertSee('name="_token"', false)
         ->assertSee('Keluar');
 })->with([
-    ['cashier', 'order.create'],
+    ['cashier', 'cashier.payments'],
     ['manager', 'menu.menu'],
     ['manager', 'menu.recipes'],
     ['kitchen', 'kitchen.view'],
@@ -55,7 +55,7 @@ test('staff are redirected to their role landing page', function (string $role, 
 
     $this->actingAs($user)->get(route('home'))->assertRedirect(route($route));
 })->with([
-    ['cashier', 'order.create'],
+    ['cashier', 'cashier.payments'],
     ['manager', 'dashboard.revenue'],
     ['kitchen', 'kitchen.view'],
     ['waiter', 'waiter.view'],
@@ -119,7 +119,7 @@ test('other staff roles do not see manager navigation', function (string $role, 
         $response->assertDontSee('href="'.route($managerRoute).'"', false);
     }
 })->with([
-    ['cashier', 'order.create'],
+    ['cashier', 'cashier.payments'],
     ['kitchen', 'kitchen.view'],
     ['waiter', 'waiter.view'],
 ]);
@@ -267,7 +267,7 @@ test('realtime pages refresh through broadcast events without polling', function
     }
 })->with([
     ['manager', 'dashboard.revenue', 'order-view-changed'],
-    ['cashier', 'order.create', 'order-view-changed'],
+    ['cashier', 'cashier.payments', 'order-view-changed'],
     ['kitchen', 'kitchen.view', 'order-view-changed'],
     ['waiter', 'waiter.view', 'order-view-changed'],
     [null, 'customer.order', 'customer-order-view-changed'],
@@ -346,7 +346,7 @@ test('POS pages have no page refresh buttons', function (?string $role, string $
     }
 })->with([
     [null, 'customer.order'],
-    ['cashier', 'order.create'],
+    ['cashier', 'cashier.payments'],
     ['kitchen', 'kitchen.view'],
     ['waiter', 'waiter.view'],
     ['manager', 'dashboard.revenue'],

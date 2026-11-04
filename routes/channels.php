@@ -17,3 +17,5 @@ Broadcast::channel('customer.order.{orderId}', function ($device, int $orderId):
         ->where('device_id', $device->getAuthIdentifier())
         ->exists();
 }, ['guards' => ['pos-device']]);
+
+Broadcast::channel('manager.inventory', fn ($user): bool => $user->hasRole('manager'));

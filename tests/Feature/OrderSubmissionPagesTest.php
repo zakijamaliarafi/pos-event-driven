@@ -4,27 +4,18 @@ use App\Domain\Events\ProcessDomainEvent;
 use App\Domain\Orders\SubmitOrder;
 use App\Models\Order;
 use App\Models\Product;
-use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use Livewire\Mechanisms\HandleComponents\Checksum;
-use Spatie\Permission\Models\Role;
 
 uses(RefreshDatabase::class);
 
 function submissionPage(string $actor, Product $product): mixed
 {
-    if ($actor === 'cashier') {
-        Role::findOrCreate('cashier', 'web');
-        $user = User::factory()->create();
-        $user->assignRole('cashier');
-        test()->actingAs($user);
-    }
-
-    return Livewire::test($actor === 'cashier' ? 'pages::order.create' : 'pages::customer.order')
+    return Livewire::test('pages::customer.order')
         ->set('customerName', 'Pelanggan')->set('tableNumber', '4')
         ->set('quantities', [$product->id => 1]);
 }
@@ -34,8 +25,7 @@ function recordPageSubmission(mixed $page, Product $product, string $actor): Ord
     return app(SubmitOrder::class)->handle([
         'order_type' => 'dine_in', 'table_number' => 4, 'customer_name' => 'Pelanggan',
         'cart' => [['id' => $product->id, 'qty' => 1]],
-    ], $page->get('submissionKey'), cashierId: $actor === 'cashier' ? (int) auth()->id() : null,
-        deviceId: $actor === 'customer' ? $page->get('deviceId') : null);
+    ], $page->get('submissionKey'), deviceId: $page->get('deviceId'));
 }
 
 function postSubmissionSnapshot(array $snapshot, string $method = 'submit', array $updates = []): mixed
@@ -58,12 +48,10 @@ test('checkout retains keys through validation filters dismissal and realtime re
         ->assertSet('submissionKey', $key)->assertSet('quantities', [$product->id => 1]);
     $page->set('customerName', 'Pelanggan')->set('showCart', true)->set('showCart', false)
         ->set('search', 'a')->call('resetFilters')->call('refreshOrders')->assertSet('submissionKey', $key);
-    if ($actor === 'cashier') {
-        $page->call('setWorkspace', 'orders')->call('setWorkspace', 'sale')->assertSet('submissionKey', $key);
-    }
+
     $page->call('submit')->assertHasNoErrors()->assertSet('quantities', []);
     expect($page->get('submissionKey'))->not->toBe($key);
-})->with(['customer', 'cashier']);
+})->with(['customer']);
 
 test('replaying the original signed checkout request after losing its response returns the same order', function (string $actor) {
     $product = Product::factory()->withRecipe(1)->create();
@@ -81,8 +69,8 @@ test('replaying the original signed checkout request after losing its response r
         ->and($state['submissionKey'])->not->toBe($snapshot['data']['submissionKey'])
         ->and(Order::count())->toBe(1)
         ->and(DB::table('domain_outbox')->where('event_name', 'OrderSubmitted')->count())->toBe(1)
-        ->and($first->json('components.0.effects.dispatches.0.name'))->toBe($actor === 'customer' ? 'customer-order-submitted' : 'cashier-sale-submitted');
-})->with(['customer', 'cashier']);
+        ->and($first->json('components.0.effects.dispatches.0.name'))->toBe('customer-order-submitted');
+})->with(['customer']);
 
 test('edited retries preserve drafts and require an explicit new submission', function (string $actor) {
     $product = Product::factory()->withRecipe(10)->create();
@@ -105,7 +93,7 @@ test('edited retries preserve drafts and require an explicit new submission', fu
     expect($page->get('submissionKey'))->not->toBe($key)->and(Order::count())->toBe(1);
     $page->call('submit')->assertHasNoErrors();
     expect(Order::count())->toBe(2);
-})->with(['customer', 'cashier']);
+})->with(['customer']);
 
 test('delivery checking bypasses invalid fields and unavailable selections and never submits', function (string $actor) {
     $product = Product::factory()->withRecipe(1)->create();
@@ -117,7 +105,7 @@ test('delivery checking bypasses invalid fields and unavailable selections and n
         ->assertSet('customerName', '')->assertSet('quantities', [$product->id => 'invalid'])
         ->assertSee('Periksa pengiriman')->assertViewHas('cartBlocked', true);
     expect(Order::count())->toBe(1);
-})->with(['customer', 'cashier']);
+})->with(['customer']);
 
 test('checking an unrecorded key retains draft and does not allow reset', function (string $actor) {
     $product = Product::factory()->withRecipe()->create();
@@ -127,7 +115,7 @@ test('checking an unrecorded key retains draft and does not allow reset', functi
         ->assertSet('submissionKey', $key)->assertSet('quantities', [$product->id => 1])
         ->call('startNewSubmission')->assertSet('submissionKey', $key);
     expect(Order::count())->toBe(0)->and(DB::table('order_submissions')->count())->toBe(0);
-})->with(['customer', 'cashier']);
+})->with(['customer']);
 
 test('recovery summary remains available beyond normal customer history', function () {
     $product = Product::factory()->withRecipe(100)->create();
@@ -150,30 +138,23 @@ test('all recovery actions enforce current submission ownership', function (stri
     $product = Product::factory()->withRecipe()->create();
     $page = submissionPage($actor, $product);
     $key = $page->get('submissionKey');
-    $otherCashier = $actor === 'cashier' ? User::factory()->create()->id : null;
     $order = app(SubmitOrder::class)->handle([
         'order_type' => 'dine_in', 'table_number' => 4, 'customer_name' => 'Other',
         'cart' => [['id' => $product->id, 'qty' => 1]],
-    ], $key, cashierId: $otherCashier, deviceId: $actor === 'customer' ? (string) Str::uuid() : null);
+    ], $key, deviceId: (string) Str::uuid());
     $page->call($action)->assertHasErrors('cart')->assertSet('recoveryOrderId', null)
         ->assertSet('submissionKey', $key)->assertViewHas('recoveryOrder', null);
     if ($actor === 'customer') {
         $page->assertDontSee($order->order_number);
     }
     expect(Order::count())->toBe(1);
-})->with(['customer', 'cashier'])->with(['checkSubmission', 'viewPreviousSubmission', 'startNewSubmission']);
-
-test('cashier recovery actions reauthorize role on each request', function (string $action) {
-    $page = submissionPage('cashier', Product::factory()->withRecipe()->create());
-    auth()->user()->removeRole('cashier');
-    $page->call($action)->assertForbidden();
-})->with(['checkSubmission', 'viewPreviousSubmission', 'startNewSubmission']);
+})->with(['customer'])->with(['checkSubmission', 'viewPreviousSubmission', 'startNewSubmission']);
 
 test('submission and recovery IDs cannot be changed by clients', function (string $actor, string $property) {
     $page = submissionPage($actor, Product::factory()->withRecipe()->create());
     expect(fn () => $page->set($property, $property === 'submissionKey' ? (string) Str::uuid() : 123))
         ->toThrow(CannotUpdateLockedPropertyException::class);
-})->with(['customer', 'cashier'])->with(['submissionKey', 'recoveryOrderId']);
+})->with(['customer'])->with(['submissionKey', 'recoveryOrderId']);
 
 test('predeployment snapshots without a submission key require reload', function (string $actor) {
     $page = submissionPage($actor, Product::factory()->withRecipe()->create());
@@ -183,4 +164,4 @@ test('predeployment snapshots without a submission key require reload', function
     $response = postSubmissionSnapshot($snapshot)->assertSuccessful();
     expect($response->json('components.0.effects.html'))->toContain(__('orders.errors.submission_key_invalid'));
     expect(Order::count())->toBe(0)->and(DB::table('order_submissions')->count())->toBe(0);
-})->with(['customer', 'cashier']);
+})->with(['customer']);

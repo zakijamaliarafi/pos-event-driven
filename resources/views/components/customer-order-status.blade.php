@@ -20,14 +20,12 @@
         'preparing' => 'Menu Anda sedang disiapkan.',
         'ready' => 'Menu siap dan akan disajikan oleh pramusaji.',
         'awaiting_payment' => 'Pesanan sudah disajikan. Bayar tunai di kasir setelah makan.',
-        'waiting_payment' => 'Pesanan lama ini menunggu pembayaran tunai di muka di kasir.',
         'completed' => 'Pembayaran telah dicatat. Terima kasih atas pesanan Anda.',
         'rejected' => 'Pesanan ditolak. Hubungi pramusaji untuk informasi lebih lanjut.',
         'cancelled' => 'Pesanan dibatalkan. Bahan yang dicadangkan akan dikembalikan.',
-        'expired' => 'Pesanan kedaluwarsa. Silakan buat pesanan baru.',
         default => 'Hubungi pramusaji untuk informasi pesanan.',
     };
-    $unsuccessful = in_array($order->status, ['rejected', 'cancelled', 'expired'], true);
+    $unsuccessful = in_array($order->status, ['rejected', 'cancelled'], true);
 @endphp
 
 <article {{ $attributes->class('rounded-2xl border bg-pos-surface p-4 sm:p-5 '.($highlighted ? 'border-pos-action ring-2 ring-pos-action/20' : 'border-pos-border')) }} data-test="tracked-order-{{ $order->id }}">

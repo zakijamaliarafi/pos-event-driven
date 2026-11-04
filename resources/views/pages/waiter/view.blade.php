@@ -72,7 +72,6 @@ new class extends Component {
     private function orderDetails(): Builder
     {
         return Order::query()->select('orders.*')
-            ->addSelect(['is_paid' => DB::table('cash_payments')->selectRaw('1')->whereColumn('order_id', 'orders.id')->limit(1)])
             ->with(['items.product' => fn ($query) => $query->withTrashed()]);
     }
 
@@ -278,7 +277,7 @@ new class extends Component {
                 @error('confirmation')<p role="alert" tabindex="-1" data-waiter-confirmation-error class="rounded-xl border border-pos-danger-border bg-pos-danger-soft p-3 text-sm text-pos-danger">{{ $message }}</p>@enderror
                 @if($confirmationOrder)
                     <x-waiter-order-card :order="$confirmationOrder" :lane="$confirmationAction === 'serve' ? 'ready' : 'awaiting_verification'" :show-actions="false" />
-                    <p class="text-sm leading-relaxed">{{ match ($confirmationAction) { 'reject' => 'Pesanan akan ditolak. Stok yang dicadangkan akan segera dikembalikan.', 'serve' => $confirmationOrder->is_paid ? 'Pastikan semua item sudah disajikan atau diserahkan. Pesanan sudah dibayar dan akan selesai.' : 'Pastikan semua item sudah disajikan atau diserahkan. Pembayaran tunai selanjutnya dicatat oleh kasir.', default => 'Pastikan meja dan semua item sesuai permintaan pelanggan. Pemakaian stok akan diproses sebelum pesanan diterima dapur.' } }}</p>
+                    <p class="text-sm leading-relaxed">{{ match ($confirmationAction) { 'reject' => 'Pesanan akan ditolak. Stok yang dicadangkan akan segera dikembalikan.', 'serve' => 'Pastikan semua item sudah disajikan atau diserahkan. Pembayaran tunai selanjutnya dicatat oleh kasir.', default => 'Pastikan meja dan semua item sesuai permintaan pelanggan. Pemakaian stok akan diproses sebelum pesanan diterima dapur.' } }}</p>
                 @endif
                 @if(! $confirmationEligible && $confirmationError === '')<p role="status" tabindex="-1" data-waiter-confirmation-unavailable class="rounded-xl bg-pos-soft p-3 text-sm">{{ $confirmationOrder ? 'Status pesanan berubah atau tindakan ini belum tersedia. Tutup dialog untuk melihat daftar terbaru.' : 'Pesanan tidak ditemukan. Tutup dialog untuk melihat daftar terbaru.' }}</p>@endif
             </div>

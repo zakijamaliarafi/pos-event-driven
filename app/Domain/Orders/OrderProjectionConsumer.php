@@ -3,7 +3,6 @@
 namespace App\Domain\Orders;
 
 use App\Domain\Events\DomainEvent;
-use App\Events\OrderViewChanged;
 use App\Models\Order;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -40,21 +39,16 @@ final class OrderProjectionConsumer
             'updated_at' => now(),
         ]);
 
-        $broadcast = new OrderViewChanged($order->id, $order->order_number, $order->status);
-        $channels = ['private-staff.orders'];
+        $channels = ['private-staff.orders', 'private-customer.order.'.$order->id];
 
-        if ($order->device_id !== null) {
-            $channels[] = 'private-customer.order.'.$order->id;
-        }
-
-        DB::table('order_broadcast_outbox')->insert([
+        DB::table('broadcast_outbox')->insert([
             'id' => (string) Str::uuid(),
             'source_event_id' => $event->id,
-            'order_id' => $order->id,
-            'projection_version' => $order->version,
+            'message_key' => 'order:'.$order->id.':'.$order->version,
+            'event_name' => 'order.changed',
             'broadcast_connection' => config('broadcasting.default') ?? 'null',
             'channels' => json_encode($channels, JSON_THROW_ON_ERROR),
-            'payload' => json_encode($broadcast->broadcastWith(), JSON_THROW_ON_ERROR),
+            'payload' => json_encode(['order_id' => $order->id, 'order_number' => $order->order_number, 'status' => $order->status], JSON_THROW_ON_ERROR),
             'created_at' => now(),
         ]);
     }

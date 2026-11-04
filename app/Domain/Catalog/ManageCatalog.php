@@ -3,6 +3,7 @@
 namespace App\Domain\Catalog;
 
 use App\Domain\Events\RecordDomainEvent;
+use App\Domain\Inventory\ReconcileIngredientStock;
 use App\Models\Category;
 use App\Models\Discount;
 use App\Models\InventoryItem;
@@ -131,6 +132,7 @@ final class ManageCatalog
 
             $ingredient->fill($data);
             $ingredient->save();
+            app(ReconcileIngredientStock::class)->handle($ingredient);
             $this->events->record($ingredient, $id ? 'IngredientUpdated' : 'IngredientCreated', ['ingredient_id' => $ingredient->id, 'on_hand' => $ingredient->current_stock]);
 
             return $ingredient;
@@ -148,6 +150,7 @@ final class ManageCatalog
 
             $this->events->record($ingredient, 'IngredientDeleted', ['ingredient_id' => $id]);
             $ingredient->delete();
+            app(ReconcileIngredientStock::class)->handle($ingredient);
         });
     }
 

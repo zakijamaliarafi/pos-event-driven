@@ -13,17 +13,15 @@ final class OrderNotificationConsumer
     public function handle(DomainEvent $event): void
     {
         [$role, $message] = match ($event->name) {
-            'OrderAwaitingPayment' => ['cashier', __('orders.notifications.cashier_payment')],
             'OrderAwaitingVerification' => ['waiter', __('orders.notifications.waiter_verification')],
             'OrderQueuedForKitchen' => ['kitchen', __('orders.notifications.kitchen_verified')],
             'OrderServed' => ['cashier', __('orders.notifications.cashier_after_service')],
-            'OrderPaid' => ['kitchen', __('orders.notifications.kitchen_paid')],
             'OrderReady' => ['waiter', __('orders.notifications.waiter_ready')],
             'InventoryRejected' => ['manager', __('orders.notifications.stock_unavailable')],
             default => [null, null],
         };
 
-        if ($role === null || ($event->name === 'OrderPaid' && ($event->payload['from_status'] ?? null) === 'awaiting_payment')) {
+        if ($role === null) {
             return;
         }
 

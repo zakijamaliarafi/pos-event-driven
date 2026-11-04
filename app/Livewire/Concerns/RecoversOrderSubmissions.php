@@ -19,7 +19,7 @@ trait RecoversOrderSubmissions
     #[Locked]
     public string $submissionNotice = '';
 
-    /** @return array{cashierId: ?int, deviceId: ?string} */
+    /** @return array{deviceId: string} */
     abstract protected function submissionActor(): array;
 
     abstract protected function showPreviousSubmission(Order $order): void;
@@ -77,7 +77,7 @@ trait RecoversOrderSubmissions
 
     private function lookupSubmission(SubmitOrder $orders): ?Order
     {
-        // Resolve the actor on every action, including cashier role authorization.
+        // Resolve the actor on every action, including device ownership.
         $actor = $this->submissionActor();
         $this->submissionNotice = '';
         try {

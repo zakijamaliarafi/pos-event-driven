@@ -27,7 +27,7 @@ function dashboardSale(Product $product, ?string $paidAt, int $quantity = 1): Or
         'order_type' => 'takeaway',
         'customer_name' => 'Dashboard customer',
         'cart' => [['id' => $product->id, 'qty' => $quantity]],
-    ], idempotencyKey: (string) Str::uuid());
+    ], idempotencyKey: (string) Str::uuid(), deviceId: '11111111-1111-4111-8111-111111111111');
 
     DB::table('order_read_models')->insert([
         'order_id' => $order->id,

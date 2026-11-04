@@ -64,7 +64,7 @@ test('replay ignores mutable catalog and stock changes', function (string $chang
     $product = Product::factory()->withRecipe(5)->create(['price' => 15000]);
     $key = (string) Str::uuid();
     $input = submissionInput($product);
-    $order = app(SubmitOrder::class)->handle($input, $key);
+    $order = app(SubmitOrder::class)->handle($input, $key, deviceId: '11111111-1111-4111-8111-111111111111');
     $snapshot = $order->items->first()->recipe_snapshot;
     match ($change) {
         'price' => $product->update(['price' => 99000]),
@@ -72,7 +72,7 @@ test('replay ignores mutable catalog and stock changes', function (string $chang
         'deleted' => $product->delete(),
         'stock' => $product->recipes->first()->inventoryItem->update(['current_stock' => 0]),
     };
-    $replay = app(SubmitOrder::class)->handle($input, $key);
+    $replay = app(SubmitOrder::class)->handle($input, $key, deviceId: '11111111-1111-4111-8111-111111111111');
     expect($replay->id)->toBe($order->id)->and($replay->total_amount)->toBe('15000.00')
         ->and($replay->items->first()->recipe_snapshot)->toBe($snapshot)
         ->and(DB::table('domain_outbox')->count())->toBe(1);
@@ -82,7 +82,7 @@ test('replay returns the original order after workflow transitions', function (s
     $product = Product::factory()->withRecipe(10)->create();
     $key = (string) Str::uuid();
     $input = submissionInput($product);
-    $device = in_array($state, ['rejected', 'completed'], true) ? (string) Str::uuid() : null;
+    $device = (string) Str::uuid();
     $order = app(SubmitOrder::class)->handle($input, $key, deviceId: $device);
     drainSubmissionEvents();
     $transitions = app(TransitionOrder::class);
@@ -103,24 +103,24 @@ test('replay returns the original order after workflow transitions', function (s
             drainSubmissionEvents();
             app(RecordCashPayment::class)->handle($order->id, User::factory()->create()->id, 'submission-served-payment');
         })(),
-        'pending' => app(RecordCashPayment::class)->handle($order->id, User::factory()->create()->id, 'submission-payment'),
+        'pending' => $transitions->verify($order->id),
     };
     drainSubmissionEvents();
     $eventCount = DB::table('domain_outbox')->count();
     expect(app(SubmitOrder::class)->handle($input, $key, deviceId: $device)->status)->toBe($state)
         ->and(DB::table('domain_outbox')->count())->toBe($eventCount)->and(Order::count())->toBe(1);
-})->with(['cancelled', 'rejected', 'expired', 'pending', 'completed']);
+})->with(['cancelled', 'rejected', 'pending', 'completed']);
 
 test('normalization matches reordered carts integer strings and empty optional phone', function () {
     $products = Product::factory()->count(2)->withRecipe(10)->create();
     $input = submissionInput($products[0]);
     $input['cart'][] = ['id' => $products[1]->id, 'qty' => 2];
     $key = (string) Str::uuid();
-    $order = app(SubmitOrder::class)->handle($input, $key);
+    $order = app(SubmitOrder::class)->handle($input, $key, deviceId: '11111111-1111-4111-8111-111111111111');
     $input['table_number'] = '4';
     unset($input['customer_phone']);
     $input['cart'] = array_reverse(array_map(fn ($line) => ['id' => (string) $line['id'], 'qty' => (string) $line['qty']], $input['cart']));
-    expect(app(SubmitOrder::class)->handle($input, strtoupper($key))->id)->toBe($order->id)
+    expect(app(SubmitOrder::class)->handle($input, strtoupper($key), deviceId: '11111111-1111-4111-8111-111111111111')->id)->toBe($order->id)
         ->and($order->customer_phone)->toBeNull();
 });
 
@@ -129,10 +129,10 @@ test('takeaway table draft is ignored in both persistence and fingerprint', func
     $input['order_type'] = 'takeaway';
     $input['table_number'] = 'invalid retained draft';
     $key = (string) Str::uuid();
-    $order = app(SubmitOrder::class)->handle($input, $key);
+    $order = app(SubmitOrder::class)->handle($input, $key, deviceId: '11111111-1111-4111-8111-111111111111');
     $input['table_number'] = 999;
     $input['customer_phone'] = null;
-    expect(app(SubmitOrder::class)->handle($input, $key)->id)->toBe($order->id)
+    expect(app(SubmitOrder::class)->handle($input, $key, deviceId: '11111111-1111-4111-8111-111111111111')->id)->toBe($order->id)
         ->and($order->table_number)->toBeNull();
 });
 
@@ -140,7 +140,7 @@ test('changed submission content conflicts without overwriting the original clai
     $product = Product::factory()->withRecipe(10)->create();
     $input = submissionInput($product);
     $key = (string) Str::uuid();
-    $order = app(SubmitOrder::class)->handle($input, $key);
+    $order = app(SubmitOrder::class)->handle($input, $key, deviceId: '11111111-1111-4111-8111-111111111111');
     $claim = (array) DB::table('order_submissions')->first();
     match ($field) {
         'customer_name' => $input['customer_name'] = 'Berbeda',
@@ -151,7 +151,7 @@ test('changed submission content conflicts without overwriting the original clai
         'product' => $input['cart'][0]['id'] = Product::factory()->withRecipe()->create()->id,
     };
     try {
-        app(SubmitOrder::class)->handle($input, $key);
+        app(SubmitOrder::class)->handle($input, $key, deviceId: '11111111-1111-4111-8111-111111111111');
         $this->fail('Expected a submission conflict.');
     } catch (SubmissionConflict $exception) {
         expect($exception->orderId)->toBe($order->id);
@@ -163,8 +163,8 @@ test('changed submission content conflicts without overwriting the original clai
 
 test('a different key allows an intentional identical order', function () {
     $input = submissionInput(Product::factory()->withRecipe(5)->create());
-    $first = app(SubmitOrder::class)->handle($input, (string) Str::uuid());
-    $second = app(SubmitOrder::class)->handle($input, (string) Str::uuid());
+    $first = app(SubmitOrder::class)->handle($input, (string) Str::uuid(), deviceId: '11111111-1111-4111-8111-111111111111');
+    $second = app(SubmitOrder::class)->handle($input, (string) Str::uuid(), deviceId: '11111111-1111-4111-8111-111111111111');
     expect($first->id)->not->toBe($second->id)->and(Order::count())->toBe(2);
 });
 
@@ -184,7 +184,7 @@ test('submission ownership is checked before returning orders or conflict detail
         }
     }
     expect(Order::count())->toBe(1);
-})->with(['device', 'cashier']);
+})->with(['device']);
 
 test('invalid keys and invalid first submissions leave no claim', function (string $failure) {
     $product = Product::factory()->withRecipe(1)->create();
@@ -197,7 +197,7 @@ test('invalid keys and invalid first submissions leave no claim', function (stri
         'recipe' => $product->recipes()->delete(),
         'availability' => $input['cart'][0]['qty'] = 2,
     };
-    expect(fn () => app(SubmitOrder::class)->handle($input, $key))->toThrow(ValidationException::class);
+    expect(fn () => app(SubmitOrder::class)->handle($input, $key, deviceId: '11111111-1111-4111-8111-111111111111'))->toThrow(ValidationException::class);
     expect(DB::table('order_submissions')->count())->toBe(0)->and(Order::count())->toBe(0)
         ->and(OrderItem::count())->toBe(0)->and(DB::table('domain_outbox')->count())->toBe(0);
 })->with(['key', 'quantity', 'name', 'recipe', 'availability']);
@@ -212,14 +212,14 @@ test('failure after outbox insert rolls back the entire submission and allows re
             throw new RuntimeException('Injected failure after outbox insert');
         }
     });
-    expect(fn () => app(SubmitOrder::class)->handle($input, $key))->toThrow(RuntimeException::class);
+    expect(fn () => app(SubmitOrder::class)->handle($input, $key, deviceId: '11111111-1111-4111-8111-111111111111'))->toThrow(RuntimeException::class);
     expect(Order::count())->toBe(0)->and(OrderItem::count())->toBe(0)
         ->and(DB::table('domain_outbox')->count())->toBe(0)->and(DB::table('order_submissions')->count())->toBe(0);
-    app(SubmitOrder::class)->handle($input, $key);
+    app(SubmitOrder::class)->handle($input, $key, deviceId: '11111111-1111-4111-8111-111111111111');
     expect(Order::count())->toBe(1)->and(DB::table('order_submissions')->whereNull('order_id')->count())->toBe(0);
 });
 
 test('submission ledger prevents deletion of its original order', function () {
-    $order = app(SubmitOrder::class)->handle(submissionInput(Product::factory()->withRecipe()->create()), (string) Str::uuid());
+    $order = app(SubmitOrder::class)->handle(submissionInput(Product::factory()->withRecipe()->create()), (string) Str::uuid(), deviceId: '11111111-1111-4111-8111-111111111111');
     expect(fn () => $order->delete())->toThrow(QueryException::class);
 });

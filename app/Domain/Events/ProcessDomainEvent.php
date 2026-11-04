@@ -2,6 +2,7 @@
 
 namespace App\Domain\Events;
 
+use App\Domain\Inventory\IngredientNotificationConsumer;
 use App\Domain\Inventory\InventoryEventConsumer;
 use App\Domain\Orders\OrderEventConsumer;
 use App\Domain\Orders\OrderNotificationConsumer;
@@ -17,6 +18,7 @@ final class ProcessDomainEvent
         private OrderProjectionConsumer $projections,
         private OrderNotificationConsumer $notifications,
         private DomainEventRecovery $recovery,
+        private IngredientNotificationConsumer $ingredientNotifications,
     ) {}
 
     public function process(string $eventId, ?string $deliveryId = null): void
@@ -30,7 +32,7 @@ final class ProcessDomainEvent
         try {
             $event = DomainEvent::fromRow($row);
 
-            foreach ([$this->inventory, $this->orders, $this->projections, $this->notifications] as $consumer) {
+            foreach ([$this->inventory, $this->orders, $this->projections, $this->notifications, $this->ingredientNotifications] as $consumer) {
                 $consumerName = $consumer::class;
                 $continue = DB::transaction(function () use ($consumer, $event, $deliveryId): bool {
                     $current = DB::table('domain_outbox')->where('id', $event->id)->lockForUpdate()->first();

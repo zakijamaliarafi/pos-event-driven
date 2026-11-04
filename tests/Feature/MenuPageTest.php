@@ -144,7 +144,6 @@ test('product modal creates products with optional images and durable events', f
     $product = Product::sole();
     expect($product->name)->toBe('New product')->and($product->price)->toBe('12000.00')
         ->and($product->category_id)->toBe($category->id)
-        ->and($product->current_stock)->toBe(0)
         ->and(DB::table('domain_outbox')->where('event_name', 'ProductCreated')->count())->toBe(1);
     if ($withImage) {
         Storage::disk('public')->assertExists($product->image_url);
@@ -222,7 +221,7 @@ test('menu keeps missing invalid and depleted recipes visible and derives portio
     $invalid = Product::factory()->withRecipe()->create();
     $invalid->recipes->first()->inventoryItem->delete();
     $empty = Product::factory()->withRecipe(0)->create();
-    $available = Product::factory()->withRecipe(2.55, 0.20)->create(['current_stock' => 999, 'is_available' => false]);
+    $available = Product::factory()->withRecipe(2.55, 0.20)->create([]);
     $ingredient = $available->recipes->first()->inventoryItem;
     $ingredient->forceFill(['reserved_stock' => '0.35'])->save();
     $page = Livewire::test('pages::dashboard.products')
@@ -237,7 +236,7 @@ test('menu keeps missing invalid and depleted recipes visible and derives portio
         });
     $ingredient->forceFill(['reserved_stock' => '2.55'])->save();
     $page->call('refreshProducts')->assertViewHas('productOverview', fn ($rows) => $rows[$available->id]['portions'] === 0);
-    expect($available->fresh()->current_stock)->toBe(999)->and(DB::table('domain_outbox')->count())->toBe(0);
+    expect(DB::table('domain_outbox')->count())->toBe(0);
 });
 
 test('menu queries only its own catalog collections and discounts retain complete product choices', function () {
@@ -282,7 +281,7 @@ test('image only changes require discard confirmation', function () {
 
 test('product save failure rolls back image and event writes and can be retried', function () {
     Storage::fake('public');
-    $product = Product::factory()->withRecipe()->create(['name' => 'Awal', 'current_stock' => 10, 'reserved_stock' => 2]);
+    $product = Product::factory()->withRecipe()->create(['name' => 'Awal']);
     $ingredient = $product->recipes->first()->inventoryItem;
     $stock = $ingredient->current_stock;
     $reservations = $ingredient->reserved_stock;
@@ -300,8 +299,7 @@ test('product save failure rolls back image and event writes and can be retried'
     expect($product->fresh()->name)->toBe('Awal')->and(DB::table('domain_outbox')->count())->toBe(0)
         ->and(Storage::disk('public')->allFiles('products'))->toBe([]);
     $page->call('saveProduct')->assertHasNoErrors()->assertSet('showProductModal', false);
-    expect($product->fresh()->name)->toBe('Baru')->and($product->fresh()->current_stock)->toBe(10)
-        ->and($product->fresh()->reserved_stock)->toBe(2)->and($ingredient->fresh()->current_stock)->toBe($stock)
+    expect($product->fresh()->name)->toBe('Baru')->and($ingredient->fresh()->current_stock)->toBe($stock)
         ->and($ingredient->fresh()->reserved_stock)->toBe($reservations)
         ->and(DB::table('domain_outbox')->where('event_name', 'ProductUpdated')->count())->toBe(1);
     Storage::disk('public')->assertExists($product->fresh()->image_url);
@@ -388,6 +386,6 @@ test('product list preserves long names in desktop rows and mobile cards', funct
     $document = new DOMDocument;
     @$document->loadHTML($response->getContent());
     $xpath = new DOMXPath($document);
-    expect($xpath->query('//table/tbody/tr/td[1]')->item(0)->textContent)->toContain($name)
+    expect($xpath->query('//table/tbody/tr/td[2]')->item(0)->textContent)->toContain($name)
         ->and($xpath->query('//article/h2|//article//h2')->item(0)->textContent)->toBe($name);
 });

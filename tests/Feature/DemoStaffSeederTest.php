@@ -16,18 +16,18 @@ test('demo staff seeding creates a verified account for each supported role', fu
         ->and(Role::count())->toBe(4);
 
     foreach (['cashier', 'kitchen', 'waiter', 'manager'] as $role) {
-        $user = User::where('email', $role.'@example.com')->firstOrFail();
+        $user = User::where('email', $role.'@gmail.com')->firstOrFail();
 
         expect($user->name)->toBe(ucfirst($role).' Demo')
             ->and($user->getRoleNames()->all())->toBe([$role])
             ->and($user->email_verified_at)->not->toBeNull()
-            ->and(Hash::check('DemoStaff123!', $user->password))->toBeTrue();
+            ->and(Hash::check('zaki1745', $user->password))->toBeTrue();
     }
 });
 
 test('demo staff seeding is repeatable and preserves existing accounts', function () {
     $existing = User::factory()->create([
-        'email' => 'manager@example.com',
+        'email' => 'manager@gmail.com',
         'name' => 'Existing Manager',
         'password' => 'existing-password-123',
     ]);
@@ -44,8 +44,8 @@ test('demo staff seeding is repeatable and preserves existing accounts', functio
         ->and($existing->fresh()->getRoleNames()->all())->toBe([]);
 });
 
-test('default database seeding does not create demo staff', function () {
+test('default database seeding creates demo staff', function () {
     $this->seed(DatabaseSeeder::class);
 
-    expect(User::count())->toBe(0);
+    expect(User::count())->toBe(4);
 });

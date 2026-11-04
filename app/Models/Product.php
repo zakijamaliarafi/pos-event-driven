@@ -21,10 +21,6 @@ class Product extends Model
         'slug',
         'price',
         'image_url',
-        'is_available',
-        'current_stock',
-        'low_stock_threshold',
-        'reserved_stock',
         'version',
     ];
 
@@ -35,11 +31,7 @@ class Product extends Model
     protected function casts(): array
     {
         return [
-            'is_available' => 'boolean',
             'price' => 'decimal:2',
-            'current_stock' => 'integer',
-            'low_stock_threshold' => 'integer',
-            'reserved_stock' => 'integer',
             'version' => 'integer',
         ];
     }

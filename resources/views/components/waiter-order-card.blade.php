@@ -28,7 +28,7 @@
     </ul>
     <div class="flex flex-wrap justify-between gap-2 font-semibold"><span>Total pesanan</span><span class="break-all">{{ config('pos.currency') }} {{ number_format((float) $order->total_amount, str_ends_with($order->total_amount, '.00') ? 0 : 2) }}</span></div>
     @if($showActions)
-    <p class="mt-2 text-sm leading-relaxed text-pos-muted">{{ $lane === 'awaiting_verification' ? 'Verifikasi memulai pemrosesan sebelum pesanan masuk dapur.' : ($order->is_paid ? 'Sudah dibayar · selesai setelah disajikan.' : 'Belum dibayar · kasir mencatat tunai setelah disajikan.') }}</p>
+    <p class="mt-2 text-sm leading-relaxed text-pos-muted">{{ $lane === 'awaiting_verification' ? 'Verifikasi memulai pemrosesan sebelum pesanan masuk dapur.' : 'Belum dibayar · kasir mencatat tunai setelah disajikan.' }}</p>
         <div class="mt-4 space-y-3">
             @php($action = $lane === 'ready' ? 'serve' : 'verify')
             <flux:button type="button" wire:click="openConfirmation({{ $order->id }}, '{{ $action }}')" wire:loading.attr="disabled" wire:target="openConfirmation,verify,reject,serve" data-waiter-open="{{ $action }}-{{ $order->id }}" data-waiter-lane="{{ $lane }}" variant="primary" class="min-h-12 w-full whitespace-normal" aria-label="{{ $lane === 'ready' ? 'Tandai sudah disajikan' : 'Verifikasi' }} {{ $order->order_number }}">
