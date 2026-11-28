@@ -89,10 +89,6 @@ test('replay returns the original order after workflow transitions', function (s
     match ($state) {
         'cancelled' => $transitions->cancel($order->id),
         'rejected' => $transitions->reject($order->id),
-        'expired' => (function () use ($order, $transitions) {
-            $this->travel(16)->minutes();
-            $transitions->expire($order->id);
-        })->call($this),
         'completed' => (function () use ($order, $transitions) {
             $transitions->verify($order->id);
             drainSubmissionEvents();

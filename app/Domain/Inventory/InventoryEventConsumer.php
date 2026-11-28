@@ -18,7 +18,7 @@ final class InventoryEventConsumer
         match ($event->name) {
             'OrderSubmitted' => $this->reserve($event),
             'OrderVerified' => $this->finishReservation($event, 'consumed'),
-            'OrderCancelled', 'OrderExpired', 'OrderRejected' => $this->finishReservation($event, 'released'),
+            'OrderCancelled', 'OrderRejected' => $this->finishReservation($event, 'released'),
             default => null,
         };
     }
@@ -110,11 +110,11 @@ final class InventoryEventConsumer
         foreach ($reservations as $reservation) {
             $resource = InventoryItem::withTrashed()->lockForUpdate()->findOrFail($reservation->inventory_item_id);
 
-            $quantity = (float) $reservation->quantity;
-            $resource->reserved_stock = round((float) $resource->reserved_stock - $quantity, 2);
+            $quantity = ProductAvailability::hundredths($reservation->quantity);
+            $resource->reserved_stock = (ProductAvailability::hundredths($resource->reserved_stock) - $quantity) / 100;
 
             if ($newStatus === 'consumed') {
-                $resource->current_stock = round((float) $resource->current_stock - $quantity, 2);
+                $resource->current_stock = (ProductAvailability::hundredths($resource->current_stock) - $quantity) / 100;
             }
 
             $resource->save();
