@@ -109,7 +109,6 @@ new class extends Component
 <div class="min-h-screen bg-pos-canvas text-pos-ink">
     <x-pos-nav />
     <main class="mx-auto flex w-full min-w-0 max-w-7xl flex-col gap-5 px-5 py-5 sm:gap-6 sm:py-6">
-        <livewire:low-stock-panel />
         <div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
             <div class="min-w-0">
                 <h1 class="text-3xl font-bold tracking-tight">Dasbor penjualan</h1>

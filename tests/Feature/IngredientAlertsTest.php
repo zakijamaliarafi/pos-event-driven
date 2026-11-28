@@ -2,7 +2,6 @@
 
 use App\Domain\Catalog\ManageCatalog;
 use App\Domain\Events\ProcessDomainEvent;
-use App\Livewire\LowStockPanel;
 use App\Livewire\NotificationBell;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -47,11 +46,14 @@ test('low-stock episodes notify each manager once and rearm after recovery', fun
     expect($manager->notifications()->count())->toBe(2)->and($ingredient->fresh()->low_stock_episode_id)->not->toBe($episode);
     expect(DB::table('broadcast_outbox')->where('event_name', 'inventory.changed')->count())->toBe(4);
     $this->actingAs($manager);
-    Livewire::test(LowStockPanel::class)->assertSee('Tepung');
-    $alert = $manager->unreadNotifications()->first();
-    Livewire::test(NotificationBell::class)->call('markRead', $alert->id);
-    expect($alert->fresh()->read_at)->not->toBeNull();
-    Livewire::test(LowStockPanel::class)->assertSee('Tepung');
+    Livewire::test('pages::dashboard.revenue')->assertDontSee('low-stock-heading', false);
+    $alerts = $manager->unreadNotifications()->get();
+    Livewire::test(NotificationBell::class)->assertSee('Tepung')->assertViewHas('unreadCount', 2);
+    Livewire::test(NotificationBell::class)->call('markRead', $alerts[0]->id)->assertViewHas('unreadCount', 1);
+    Livewire::test(NotificationBell::class)->call('markRead', $alerts[1]->id)->assertViewHas('unreadCount', 0)->assertDontSee('Tepung');
+    expect($alerts[0]->fresh()->read_at)->not->toBeNull()
+        ->and($alerts[1]->fresh()->read_at)->not->toBeNull()
+        ->and($ingredient->fresh()->low_stock_episode_id)->not->toBeNull();
 });
 
 test('notification acknowledgement enforces recipient ownership', function () {
