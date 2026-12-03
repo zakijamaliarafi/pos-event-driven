@@ -70,11 +70,10 @@ test('kitchen board shows four empty lanes and refresh without polling', functio
         ->assertSee('Belum ada pesanan yang siap disajikan.')
         ->assertSee('Belum ada riwayat pesanan yang disajikan.')
         ->assertDontSee('wire:poll', false)
+        ->assertDontSee('Terakhir diperbarui')
         ->assertDontSee('Tandai sudah disajikan');
-    $this->travel(2)->seconds();
-    $page->call('refreshOrders')->assertSet('refreshedAt', now()->timezone(config('app.timezone'))->format('H:i:s'));
-    $this->travel(2)->seconds();
-    $page->dispatch('order-view-changed')->assertSet('refreshedAt', now()->timezone(config('app.timezone'))->format('H:i:s'));
+    $page->call('refreshOrders')->assertDontSee('Terakhir diperbarui');
+    $page->dispatch('order-view-changed')->assertDontSee('Terakhir diperbarui');
 });
 
 test('kitchen groups current statuses with projection eligibility and deterministic oldest first sorting', function () {
@@ -204,5 +203,4 @@ test('kitchen feedback cannot be changed by the client', function (string $prope
 })->with([
     ['message', 'Fake success'],
     ['orderErrors', [1 => 'Fake error']],
-    ['refreshedAt', '00:00:00'],
 ])->throws(CannotUpdateLockedPropertyException::class);

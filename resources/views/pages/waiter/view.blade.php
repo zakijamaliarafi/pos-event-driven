@@ -19,9 +19,6 @@ new class extends Component {
     #[Locked]
     public string $message = '';
 
-    #[Locked]
-    public string $refreshedAt = '';
-
     public bool $showConfirmation = false;
 
     #[Locked]
@@ -41,7 +38,7 @@ new class extends Component {
 
     public function mount(): void
     {
-        $this->refreshOrders();
+        $this->authorizeWaiter();
     }
 
     private function authorizeWaiter(): void
@@ -53,7 +50,6 @@ new class extends Component {
     public function refreshOrders(): void
     {
         $this->authorizeWaiter();
-        $this->refreshedAt = now()->timezone(config('app.timezone'))->format('H:i:s');
     }
 
     public function selectQueue(string $queue): void
@@ -113,7 +109,6 @@ new class extends Component {
 
         if (! $order) {
             $this->message = 'Pesanan tidak lagi tersedia dalam antrean. Daftar pesanan telah diperbarui.';
-            $this->refreshOrders();
             $this->dispatch('waiter-confirmation-closed');
 
             return;
@@ -169,7 +164,6 @@ new class extends Component {
             };
             $this->message = $order->order_number.' — '.__('orders.messages.'.$messageKey);
             $this->closeConfirmation();
-            $this->refreshOrders();
         } catch (ValidationException $exception) {
             $this->confirmationFailed = true;
             $this->confirmationError = collect($exception->errors())->flatten()->first();
@@ -224,10 +218,7 @@ new class extends Component {
                 <h1 class="text-2xl font-bold sm:text-3xl">Pesanan pramusaji</h1>
                 <p class="text-sm text-pos-muted">Periksa pesanan pelanggan dan sajikan pesanan yang sudah siap.</p>
             </div>
-            <div class="space-y-2 text-sm">
-                <p class="inline-block rounded-full border border-pos-border bg-pos-soft px-3 py-1 font-semibold">{{ $activeCount }} pesanan aktif</p>
-                <p class="text-xs text-pos-muted">Terakhir diperbarui <span class="tabular-nums">{{ $refreshedAt }}</span></p>
-            </div>
+            <p class="inline-block rounded-full border border-pos-border bg-pos-soft px-3 py-1 text-sm font-semibold">{{ $activeCount }} pesanan aktif</p>
         </header>
         <div role="status" aria-live="polite" aria-atomic="true" class="text-sm font-medium text-pos-link">{{ $message }}</div>
         <div class="flex flex-wrap items-end gap-3">

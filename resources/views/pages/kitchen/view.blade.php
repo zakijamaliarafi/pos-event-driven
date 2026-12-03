@@ -16,19 +16,15 @@ new class extends Component {
     #[Locked]
     public array $orderErrors = [];
 
-    #[Locked]
-    public string $refreshedAt = '';
-
     public function mount(): void
     {
-        $this->refreshOrders();
+        abort_unless(auth()->user()?->hasRole('kitchen'), 403);
     }
 
     #[On('order-view-changed')]
     public function refreshOrders(): void
     {
         abort_unless(auth()->user()?->hasRole('kitchen'), 403);
-        $this->refreshedAt = now()->timezone(config('app.timezone'))->format('H:i:s');
     }
 
     public function start(int $orderId, TransitionOrder $orders): void
@@ -50,7 +46,6 @@ new class extends Component {
         try {
             $order = $orders->{$method}($orderId);
             $this->message = $order->order_number.' — '.__('orders.messages.'.$message);
-            $this->refreshOrders();
         } catch (ValidationException $exception) {
             $this->orderErrors[$orderId] = collect($exception->errors())->flatten()->first();
         } catch (ModelNotFoundException) {
@@ -99,12 +94,9 @@ new class extends Component {
 <div class="kitchen-page min-h-screen bg-pos-canvas text-pos-ink" data-kitchen-board>
     <x-pos-nav />
     <main class="kitchen-main px-4 py-6 sm:px-6">
-        <div class="mb-5 flex flex-wrap items-center justify-between gap-4">
-            <div class="flex flex-wrap items-center gap-3">
-                <h1 class="text-2xl font-bold sm:text-3xl">Antrean dapur</h1>
-                <span class="rounded-full border border-pos-border bg-pos-soft px-3 py-1 text-sm font-semibold">{{ $activeCount }} pesanan aktif</span>
-            </div>
-            <p class="text-xs text-pos-muted">Terakhir diperbarui <span class="font-semibold tabular-nums">{{ $refreshedAt }}</span></p>
+        <div class="mb-5 flex flex-wrap items-center gap-3">
+            <h1 class="text-2xl font-bold sm:text-3xl">Antrean dapur</h1>
+            <span class="rounded-full border border-pos-border bg-pos-soft px-3 py-1 text-sm font-semibold">{{ $activeCount }} pesanan aktif</span>
         </div>
         <div role="status" aria-live="polite" aria-atomic="true" class="mb-3 text-sm font-medium text-pos-link">{{ $message }}</div>
         <p wire:loading.delay wire:target="refreshOrders" role="status" class="mb-3 text-sm text-pos-muted">Memuat antrean…</p>

@@ -114,7 +114,7 @@ test('waiter search filters both queues while counts and selection survive realt
         ->assertSee('1 dari 2 pesanan');
     $this->travel(2)->seconds();
     $page->dispatch('order-view-changed')->assertSet('queue', 'awaiting_verification')->assertSet('search', ' rAnI ')
-        ->assertSet('refreshedAt', now()->timezone(config('app.timezone'))->format('H:i:s'))
+        ->assertDontSee('Terakhir diperbarui')
         ->set('search', '19')->assertViewHas('lanes', fn ($lanes) => $lanes['ready']['orders']->count() === 1)
         ->set('search', $verify->order_number)->assertSee($verify->order_number)->assertDontSee($ready->order_number)
         ->set('search', 'Tidak ditemukan')->assertSee('Pesanan tidak ditemukan dalam antrean ini.')
@@ -263,7 +263,7 @@ test('waiter server state is locked', function (string $property, mixed $value) 
     expect(fn () => Livewire::test('pages::waiter.view')->set($property, $value))->toThrow(CannotUpdateLockedPropertyException::class);
 })->with([
     ['queue', 'awaiting_verification'], ['confirmationOrderId', 99], ['confirmationAction', 'serve'],
-    ['confirmationOrderNumber', 'FORGED'], ['confirmationError', 'FORGED'], ['confirmationFailed', true], ['message', 'FORGED'], ['refreshedAt', 'FORGED'],
+    ['confirmationOrderNumber', 'FORGED'], ['confirmationError', 'FORGED'], ['confirmationFailed', true], ['message', 'FORGED'],
 ]);
 
 test('waiter authorizes every action after losing role access', function (string $action, array $arguments) {
