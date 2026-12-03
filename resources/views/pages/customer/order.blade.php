@@ -274,17 +274,11 @@ new class extends Component {
     <main class="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
         <div class="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
             <section class="min-w-0 space-y-5" aria-label="Menu produk" wire:loading.attr="aria-busy" wire:target="search,categoryId,refreshOrders">
-                <div class="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                        <p class="text-xs font-semibold uppercase tracking-widest text-pos-link">Pesan mandiri</p>
-                        <h1 class="mt-1 text-2xl font-bold sm:text-3xl">Pilih menu favorit Anda</h1>
-                        <p class="mt-2 max-w-2xl text-sm leading-relaxed text-pos-muted">Pesanan diverifikasi pramusaji. Bayar tunai di kasir setelah makan.</p>
-                    </div>
-                </div>
+                <h1 class="sr-only">Menu</h1>
                 @if($message)
                     <p role="status" class="rounded-xl border border-pos-border bg-pos-soft p-4 text-sm leading-relaxed">{{ $message }}</p>
                 @endif
-                <flux:input type="search" label="Cari menu" placeholder="Cari nama menu…" wire:model.live.debounce.300ms="search" class="min-h-11" />
+                <flux:input type="search" aria-label="Cari menu" placeholder="Cari nama menu…" wire:model.live.debounce.300ms="search" class="min-h-11" />
                 <div class="flex gap-2 overflow-x-auto pb-2" role="group" aria-label="Kategori menu">
                     <button type="button" wire:click="$set('categoryId', '')" aria-pressed="{{ $categoryId === '' ? 'true' : 'false' }}" class="min-h-11 shrink-0 rounded-full border px-5 text-sm font-semibold {{ $categoryId === '' ? 'border-pos-action bg-pos-action text-pos-action-foreground' : 'border-pos-border bg-pos-surface text-pos-muted hover:border-pos-border-strong' }}">Semua</button>
                     @foreach($categories as $category)
