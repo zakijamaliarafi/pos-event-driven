@@ -73,6 +73,9 @@ function waiterCustomerOrder(): Order
 
 test('waiter workspace defaults to serving with accessible queues and empty states', function () {
     Livewire::test('pages::waiter.view')->assertSet('queue', 'ready')
+        ->assertDontSee('Layanan')
+        ->assertDontSee('Pesanan pramusaji')
+        ->assertDontSee('Periksa pesanan pelanggan dan sajikan pesanan yang sudah siap.')
         ->assertSee('0 pesanan aktif')->assertSee('Siap disajikan')->assertSee('Menunggu verifikasi')
         ->assertSee('Belum ada pesanan yang siap disajikan.')
         ->assertSee('Tidak ada pesanan pelanggan yang perlu diverifikasi.')
@@ -80,6 +83,49 @@ test('waiter workspace defaults to serving with accessible queues and empty stat
         ->assertSee('aria-pressed="true"', false)
         ->assertDontSee('wire:poll', false)->assertDontSee('wire:confirm', false)
         ->assertDontSee('wire:click="refresh', false);
+});
+
+test('waiter page aligns active order count on the right of the search label without intro heading', function () {
+    waiterPageOrder('ready');
+    waiterPageOrder('awaiting_verification');
+
+    $response = $this->get(route('waiter.view'))
+        ->assertOk()
+        ->assertDontSee('Layanan')
+        ->assertDontSee('Pesanan pramusaji')
+        ->assertDontSee('Periksa pesanan pelanggan dan sajikan pesanan yang sudah siap.');
+
+    $document = new DOMDocument;
+    @$document->loadHTML($response->getContent());
+    $xpath = new DOMXPath($document);
+
+    $searchLabel = $xpath->query('//main//*[@for="waiter-search"]')->item(0);
+    $activeCount = $xpath->query('//main//*[@data-test="waiter-active-count"]')->item(0);
+    $searchInput = $xpath->query('//main//input[@id="waiter-search"]')->item(0);
+
+    expect($searchLabel)->not->toBeNull()
+        ->and($activeCount)->not->toBeNull()
+        ->and($searchInput)->not->toBeNull()
+        ->and(trim($searchLabel->textContent))->toBe('Cari pesanan')
+        ->and(trim($activeCount->textContent))->toBe('2 pesanan aktif')
+        ->and($searchLabel->parentNode)->toBe($activeCount->parentNode)
+        ->and($searchLabel->parentNode->getAttribute('class'))->toContain('flex', 'items-center', 'justify-between')
+        ->and($searchLabel->getAttribute('class'))->toContain('text-xs!', 'sm:text-sm!')
+        ->and($activeCount->getAttribute('class'))->toContain('text-xs', 'sm:text-sm')
+        ->and($searchInput->getAttribute('class'))->toContain('text-xs!', 'sm:text-sm!')
+        ->and($xpath->query('./following-sibling::*[1][@data-test="waiter-active-count"]', $searchLabel)->length)->toBe(1);
+
+    foreach ($xpath->query('//main//*[@data-waiter-queue]') as $queueButton) {
+        expect($queueButton->getAttribute('class'))->toContain('text-xs', 'sm:text-sm');
+    }
+
+    foreach ($xpath->query('//main//*[@data-waiter-lane-header]') as $laneHeader) {
+        expect($laneHeader->getAttribute('class'))->toContain('hidden', 'lg:flex');
+    }
+
+    Livewire::test('pages::waiter.view')->set('search', 'Pelanggan')
+        ->assertSee('data-waiter-lane-header="ready"', false)
+        ->assertSeeHtml('class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-pos-border bg-pos-soft p-4" data-waiter-lane-header="ready"');
 });
 
 test('waiter queues exclude stale projection entries and sort oldest first with ID ties', function () {
