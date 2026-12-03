@@ -4,11 +4,18 @@ namespace App\Livewire;
 
 use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Component;
 
 class NotificationBell extends Component
 {
+    #[Locked]
+    public string $dropdownPosition = 'bottom';
+
+    #[Locked]
+    public bool $compact = false;
+
     #[On('order-view-changed')]
     #[On('inventory-changed')]
     public function refreshNotifications(): void

@@ -63,7 +63,7 @@ function kitchenServiceEvent(Order $order, string $name, string $at): void
 
 test('kitchen board shows four empty lanes and refresh without polling', function () {
     $page = Livewire::actingAs(kitchenStaff())->test('pages::kitchen.view')
-        ->assertSee('Antrean dapur')
+        ->assertDontSee('Antrean dapur')
         ->assertSee('0 pesanan aktif')
         ->assertSee('Tidak ada pesanan yang menunggu penyiapan.')
         ->assertSee('Tidak ada pesanan yang sedang disiapkan.')
@@ -74,6 +74,36 @@ test('kitchen board shows four empty lanes and refresh without polling', functio
         ->assertDontSee('Tandai sudah disajikan');
     $page->call('refreshOrders')->assertDontSee('Terakhir diperbarui');
     $page->dispatch('order-view-changed')->assertDontSee('Terakhir diperbarui');
+});
+
+test('kitchen page moves compact sticky bar to bottom corner with active order count next to logo', function () {
+    kitchenOrder('pending');
+    kitchenOrder('ready');
+
+    $response = $this->actingAs(kitchenStaff())->get(route('kitchen.view'))
+        ->assertOk()
+        ->assertDontSee('Antrean dapur');
+
+    $html = $response->getContent();
+    $document = new DOMDocument;
+    @$document->loadHTML($html);
+    $xpath = new DOMXPath($document);
+
+    $boardChildren = $xpath->query('//*[@data-kitchen-board]/*');
+    expect($boardChildren->length)->toBe(2)
+        ->and($boardChildren->item(0)->nodeName)->toBe('main')
+        ->and($boardChildren->item(1)->nodeName)->toBe('header');
+
+    $header = $boardChildren->item(1);
+    $headerClass = $header->getAttribute('class');
+    expect($headerClass)->toContain('sticky', 'bottom-3', 'self-end', 'bg-pos-surface');
+
+    $logo = $xpath->query('.//a[@aria-label="POS"]', $header)->item(0);
+    $activeCount = $xpath->query('.//*[@data-test="kitchen-active-count"]', $header)->item(0);
+    expect($logo)->not->toBeNull()
+        ->and($activeCount)->not->toBeNull()
+        ->and(trim($activeCount->textContent))->toBe('2 pesanan aktif')
+        ->and($logo->nextSibling?->nextSibling === $activeCount || $xpath->query('./following-sibling::*[1][@data-test="kitchen-active-count"]', $logo)->length === 1)->toBeTrue();
 });
 
 test('kitchen groups current statuses with projection eligibility and deterministic oldest first sorting', function () {

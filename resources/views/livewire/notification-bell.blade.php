@@ -1,7 +1,7 @@
 <div>
-    <flux:dropdown position="bottom" align="end">
-        <flux:button square aria-label="Notifikasi ({{ $unreadCount }})" class="relative border-pos-border-strong bg-pos-surface text-pos-ink" data-test="notifications-toggle">
-            <flux:icon.bell variant="mini" />
+    <flux:dropdown :position="$dropdownPosition" align="end">
+        <flux:button square :size="$compact ? 'sm' : 'base'" aria-label="Notifikasi ({{ $unreadCount }})" class="relative border-pos-border-strong bg-pos-surface text-pos-ink" data-test="notifications-toggle">
+            <flux:icon.bell variant="mini" :class="$compact ? 'size-4' : ''" />
             @if($unreadCount > 0)
                 <span class="absolute -right-1 -top-1 rounded-full bg-blue-600 px-1 text-xs text-white" data-test="notifications-count">{{ $unreadCount }}</span>
             @endif

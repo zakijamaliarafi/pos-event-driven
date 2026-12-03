@@ -91,14 +91,9 @@ new class extends Component {
 };
 ?>
 
-<div class="kitchen-page min-h-screen bg-pos-canvas text-pos-ink" data-kitchen-board>
-    <x-pos-nav :show-navigation="false" />
-    <main class="kitchen-main px-4 py-6 sm:px-6">
-        <div class="mb-5 flex flex-wrap items-center gap-3">
-            <h1 class="text-2xl font-bold sm:text-3xl">Antrean dapur</h1>
-            <span class="rounded-full border border-pos-border bg-pos-soft px-3 py-1 text-sm font-semibold">{{ $activeCount }} pesanan aktif</span>
-        </div>
-        <div role="status" aria-live="polite" aria-atomic="true" class="mb-3 text-sm font-medium text-pos-link">{{ $message }}</div>
+<div class="kitchen-page flex min-h-screen flex-col bg-pos-canvas text-pos-ink" data-kitchen-board>
+    <main class="kitchen-main flex-1 px-4 pt-5 pb-3 sm:px-6">
+        <div role="status" aria-live="polite" aria-atomic="true" class="mb-3 text-sm font-medium text-pos-link empty:mb-0">{{ $message }}</div>
         <p wire:loading.delay wire:target="refreshOrders" role="status" class="mb-3 text-sm text-pos-muted">Memuat antrean…</p>
         @foreach($orderErrors as $errorId => $error)
             @if(! collect($lanes)->pluck('orders')->flatten()->contains('id', $errorId))
@@ -126,4 +121,9 @@ new class extends Component {
             @endforeach
         </div>
     </main>
+    <x-pos-nav :show-navigation="false" :compact-bottom="true">
+        <x-slot:brandMeta>
+            <span class="whitespace-nowrap rounded-full border border-pos-border bg-pos-soft px-2.5 py-0.5 text-xs font-semibold tabular-nums text-pos-ink" data-test="kitchen-active-count">{{ $activeCount }} pesanan aktif</span>
+        </x-slot:brandMeta>
+    </x-pos-nav>
 </div>
