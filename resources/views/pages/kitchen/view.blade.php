@@ -92,7 +92,7 @@ new class extends Component {
 ?>
 
 <div class="kitchen-page min-h-screen bg-pos-canvas text-pos-ink" data-kitchen-board>
-    <x-pos-nav />
+    <x-pos-nav :show-navigation="false" />
     <main class="kitchen-main px-4 py-6 sm:px-6">
         <div class="mb-5 flex flex-wrap items-center gap-3">
             <h1 class="text-2xl font-bold sm:text-3xl">Antrean dapur</h1>

@@ -142,7 +142,7 @@ new class extends Component {
     }
 };
 ?>
-<div class="min-h-screen bg-pos-canvas text-pos-ink" data-cashier-page><x-pos-nav /><main class="mx-auto max-w-7xl space-y-5 px-4 py-6"><h1 class="text-2xl font-bold">Pembayaran kasir</h1><p role="status">{{ $message }}</p>        <section id="cashier-orders-panel" aria-labelledby="cashier-orders-heading" class="space-y-4 rounded-2xl border border-pos-border bg-pos-surface p-4 sm:p-6">
+<div class="min-h-screen bg-pos-canvas text-pos-ink" data-cashier-page><x-pos-nav :show-navigation="false" /><main class="mx-auto max-w-7xl space-y-5 px-4 py-6"><h1 class="text-2xl font-bold">Pembayaran kasir</h1><p role="status">{{ $message }}</p>        <section id="cashier-orders-panel" aria-labelledby="cashier-orders-heading" class="space-y-4 rounded-2xl border border-pos-border bg-pos-surface p-4 sm:p-6">
             <div class="flex flex-wrap items-center justify-between gap-3"><h2 id="cashier-orders-heading" tabindex="-1" class="text-xl font-bold">Pesanan aktif</h2></div>
             <p class="text-sm text-pos-muted">Catat pembayaran tunai untuk pesanan pelanggan yang telah disajikan.</p>
             <div class="grid gap-4 sm:grid-cols-[minmax(0,1fr)_14rem]"><flux:input wire:model.live.debounce.300ms="orderSearch" type="search" label="Cari pesanan" placeholder="Nomor pesanan atau nama pelanggan…" class="min-h-11" /><flux:select wire:model.live="orderFilter" label="Tampilkan pesanan" class="min-h-11"><option value="all">Semua</option><option value="payable">Perlu pembayaran</option></flux:select></div>

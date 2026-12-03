@@ -124,6 +124,33 @@ test('other staff roles do not see manager navigation', function (string $role, 
     ['waiter', 'waiter.view'],
 ]);
 
+test('order, waiter, kitchen, and cashier pages omit header navigation links', function (string $role, string $route) {
+    Role::findOrCreate($role, 'web');
+    $user = User::factory()->create();
+    $user->assignRole($role);
+
+    $response = $this->actingAs($user)->get(route($route))->assertOk();
+
+    $response->assertDontSee('id="pos-navigation"', false)
+        ->assertDontSee('aria-controls="pos-navigation"', false);
+
+    foreach (['cashier.payments', 'kitchen.view', 'waiter.view', 'dashboard.revenue', 'menu.ingredient', 'menu.recipes', 'menu.category', 'menu.menu', 'menu.discount'] as $navRoute) {
+        $response->assertDontSee('href="'.route($navRoute).'"', false);
+    }
+
+    $document = new DOMDocument;
+    @$document->loadHTML($response->getContent());
+    $xpath = new DOMXPath($document);
+
+    expect($xpath->query('//header//nav')->length)->toBe(0);
+})->with([
+    ['manager', 'customer.order'],
+    ['cashier', 'customer.order'],
+    ['cashier', 'cashier.payments'],
+    ['kitchen', 'kitchen.view'],
+    ['waiter', 'waiter.view'],
+]);
+
 test('cashier cannot edit the catalog', function () {
     Role::findOrCreate('cashier', 'web');
     $user = User::factory()->create();

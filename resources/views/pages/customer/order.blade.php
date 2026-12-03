@@ -253,7 +253,7 @@ new class extends Component {
 ?>
 
 <div class="min-h-screen bg-pos-canvas text-pos-ink" x-data data-customer-order>
-    <x-pos-nav :customer-toolbar="true">
+    <x-pos-nav :customer-toolbar="true" :show-navigation="false">
         <x-slot:customerContext>
             <span class="inline-flex min-h-8 max-w-full items-center rounded-lg border border-pos-border-strong bg-pos-soft px-3 text-sm font-semibold text-pos-link" data-test="customer-table-badge">
                 {{ $linkedTableNumber !== null ? 'Meja '.$linkedTableNumber : ($tableNumber !== '' ? 'Meja '.$tableNumber : 'Pilih meja') }}

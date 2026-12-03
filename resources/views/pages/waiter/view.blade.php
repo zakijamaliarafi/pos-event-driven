@@ -210,7 +210,7 @@ new class extends Component {
 ?>
 
 <div class="min-h-screen bg-pos-canvas text-pos-ink" data-waiter-page>
-    <x-pos-nav />
+    <x-pos-nav :show-navigation="false" />
     <main class="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
         <header class="flex flex-wrap items-start justify-between gap-3">
             <div class="space-y-2">
