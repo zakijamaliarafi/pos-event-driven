@@ -5,6 +5,7 @@ namespace App\Domain\Events;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Throwable;
 
 final class RecordDomainEvent
 {
@@ -15,12 +16,81 @@ final class RecordDomainEvent
      */
     public function record(Model $aggregate, string $name, array $payload, ?string $correlationId = null): string
     {
+        $row = $this->prepare($aggregate, $name, $payload, $correlationId);
+        $this->insertRows([$row]);
+
+        return $row['id'];
+    }
+
+    /**
+     * Record the initial version-1 event for an aggregate created with version = 1 in the same transaction.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public function recordCreated(Model $aggregate, string $name, array $payload, ?string $correlationId = null): string
+    {
+        if (! $aggregate->exists || (int) $aggregate->version !== 1) {
+            return $this->record($aggregate, $name, $payload, $correlationId);
+        }
+
+        $row = $this->buildRow($aggregate, $name, $payload, $correlationId);
+        $this->insertRows([$row]);
+
+        return $row['id'];
+    }
+
+    /**
+     * Increment and save the aggregate version, returning an outbox row for batch insertion.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    public function prepare(Model $aggregate, string $name, array $payload, ?string $correlationId = null): array
+    {
         $aggregate->version = (int) $aggregate->version + 1;
         $aggregate->save();
 
+        return $this->buildRow($aggregate, $name, $payload, $correlationId);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $rows
+     */
+    public function insertRows(array $rows): void
+    {
+        if ($rows === []) {
+            return;
+        }
+
+        DB::table('domain_outbox')->insert($rows);
+
+        if (! config('pos.fast_outbox_dispatch', false)) {
+            return;
+        }
+
+        $ids = array_column($rows, 'id');
+
+        DB::afterCommit(function () use ($ids): void {
+            try {
+                $recovery = app(DomainEventRecovery::class);
+                foreach ($ids as $id) {
+                    $recovery->dispatchEvent($id);
+                }
+            } catch (Throwable) {
+                // Best-effort fast path; domain:dispatch-outbox recovers pending rows.
+            }
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function buildRow(Model $aggregate, string $name, array $payload, ?string $correlationId = null): array
+    {
         $id = (string) Str::uuid();
 
-        DB::table('domain_outbox')->insert([
+        return [
             'id' => $id,
             'event_name' => $name,
             'schema_version' => 1,
@@ -30,8 +100,6 @@ final class RecordDomainEvent
             'correlation_id' => $correlationId ?? $id,
             'payload' => json_encode($payload, JSON_THROW_ON_ERROR),
             'occurred_at' => now(),
-        ]);
-
-        return $id;
+        ];
     }
 }

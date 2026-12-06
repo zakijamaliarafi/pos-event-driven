@@ -9,6 +9,7 @@ use App\Domain\Orders\OrderProjectionConsumer;
 use App\Domain\Orders\RecordCashPayment;
 use App\Domain\Orders\SubmitOrder;
 use App\Domain\Orders\TransitionOrder;
+use App\Jobs\DeliverBroadcast;
 use App\Jobs\DeliverDomainEvent;
 use App\Models\Product;
 use App\Models\User;
@@ -377,4 +378,46 @@ test('payment handoff recovers without duplicate cash payment stock use or kitch
         ->and($ingredient->fresh()->current_stock)->toBe('4.00')
         ->and($ingredient->fresh()->reserved_stock)->toBe('0.00')
         ->and(DB::table('domain_outbox')->whereNull('processed_at')->count())->toBe(0);
+});
+
+test('fast outbox dispatch nudges domain and broadcast jobs after commit without duplicating scheduled runs or failing commits', function () {
+    config(['pos.fast_outbox_dispatch' => true, 'broadcasting.default' => 'reverb']);
+    $product = Product::factory()->withRecipe(5)->create();
+
+    $order = app(SubmitOrder::class)->handle([
+        'order_type' => 'takeaway',
+        'customer_name' => 'Fast dispatch',
+        'cart' => [['id' => $product->id, 'qty' => 1]],
+    ], idempotencyKey: (string) Str::uuid(), deviceId: '11111111-1111-4111-8111-111111111111');
+
+    $submitted = DB::table('domain_outbox')->where('event_name', 'OrderSubmitted')->first();
+    expect($submitted->dispatched_at)->not->toBeNull()
+        ->and($submitted->attempts)->toBe(1);
+    Queue::assertPushed(DeliverDomainEvent::class, 1);
+
+    // Subsequent scheduler pass skips already-dispatched rows within the one-minute window.
+    Artisan::call('domain:dispatch-outbox');
+    Queue::assertPushed(DeliverDomainEvent::class, 1);
+
+    runRecoveryJob(new DeliverDomainEvent($submitted->id, $submitted->active_delivery_id));
+    Queue::assertPushed(DeliverDomainEvent::class, 3);
+    Queue::assertPushed(DeliverBroadcast::class, 1);
+    Artisan::call('broadcasts:dispatch');
+    Queue::assertPushed(DeliverBroadcast::class, 1);
+
+    // A Redis outage during afterCommit fast-path must not fail the committed order transaction.
+    Queue::swap(Mockery::mock(Factory::class, function ($mock) {
+        $mock->shouldReceive('connection')->with('redis')->andThrow(new RuntimeException('Redis unavailable'));
+    }));
+
+    $second = app(SubmitOrder::class)->handle([
+        'order_type' => 'takeaway',
+        'customer_name' => 'Resilient order',
+        'cart' => [['id' => $product->id, 'qty' => 1]],
+    ], idempotencyKey: (string) Str::uuid(), deviceId: '11111111-1111-4111-8111-111111111111');
+
+    $pending = DB::table('domain_outbox')->where('aggregate_id', $second->id)->where('event_name', 'OrderSubmitted')->first();
+    expect($second->exists)->toBeTrue()
+        ->and($pending->dispatched_at)->toBeNull()
+        ->and($pending->attempts)->toBe(0);
 });

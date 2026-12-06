@@ -3,29 +3,44 @@
 namespace App\Domain\Catalog;
 
 use App\Models\Product;
-use App\Models\Recipe;
 
 final class ProductAvailability
 {
     public function hasValidRecipe(Product $product): bool
     {
-        return $product->recipes->isNotEmpty() && $product->recipes->every(
-            fn (Recipe $recipe): bool => $recipe->inventoryItem !== null && self::hundredths($recipe->quantity_required) > 0,
-        );
+        return $this->portionsIfValid($product) !== null;
     }
 
     public function availableQuantity(Product $product): int
     {
-        if (! $this->hasValidRecipe($product)) {
-            return 0;
+        return $this->portionsIfValid($product) ?? 0;
+    }
+
+    public function portionsIfValid(Product $product): ?int
+    {
+        if ($product->recipes->isEmpty()) {
+            return null;
         }
 
-        return $product->recipes->min(function (Recipe $recipe): int {
-            $ingredient = $recipe->inventoryItem;
-            $remaining = max(0, self::hundredths($ingredient->current_stock) - self::hundredths($ingredient->reserved_stock));
+        $minPortions = PHP_INT_MAX;
 
-            return intdiv($remaining, self::hundredths($recipe->quantity_required));
-        });
+        foreach ($product->recipes as $recipe) {
+            $ingredient = $recipe->inventoryItem;
+            $required = self::hundredths($recipe->quantity_required);
+
+            if ($ingredient === null || $required <= 0) {
+                return null;
+            }
+
+            $remaining = max(0, self::hundredths($ingredient->current_stock) - self::hundredths($ingredient->reserved_stock));
+            $portions = intdiv($remaining, $required);
+
+            if ($portions < $minPortions) {
+                $minPortions = $portions;
+            }
+        }
+
+        return $minPortions;
     }
 
     public static function hundredths(string|int|float $quantity): int

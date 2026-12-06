@@ -64,13 +64,20 @@ new class extends Component {
 
     public function increment(int $productId, ProductAvailability $availability): void
     {
-        $product = Product::with('recipes.inventoryItem')->find($productId);
         $quantity = $this->validQuantity($this->quantities[$productId] ?? 0);
-        $limit = $product ? min(100, $availability->availableQuantity($product)) : 0;
 
         if ($quantity === null) {
             return;
         }
+
+        $product = Product::query()
+            ->select(['id', 'name'])
+            ->with([
+                'recipes:id,product_id,inventory_item_id,quantity_required',
+                'recipes.inventoryItem:id,current_stock,reserved_stock',
+            ])
+            ->find($productId);
+        $limit = $product ? min(100, $availability->availableQuantity($product)) : 0;
 
         if ($quantity < $limit) {
             $this->quantities[$productId] = $quantity + 1;
@@ -207,7 +214,22 @@ new class extends Component {
 
     public function with(ProductAvailability $availability, SubmitOrder $orders): array
     {
-        $catalog = Product::with(['category', 'discounts', 'recipes.inventoryItem'])->orderBy('name')->orderBy('id')->get();
+        $activeDiscounts = fn ($query) => $query->where('is_active', true)->select([
+            'discounts.id', 'discount_type', 'discount_value', 'schedule_type',
+            'start_date', 'end_date', 'routine_day', 'start_time', 'end_time', 'is_active',
+        ]);
+
+        $catalog = Product::query()
+            ->select(['id', 'category_id', 'name', 'price', 'image_url', 'deleted_at'])
+            ->with([
+                'category:id,name',
+                'discounts' => $activeDiscounts,
+                'recipes:id,product_id,inventory_item_id,quantity_required',
+                'recipes.inventoryItem:id,current_stock,reserved_stock',
+            ])
+            ->orderBy('name')
+            ->orderBy('id')
+            ->get();
         $availableQuantities = $catalog->mapWithKeys(fn (Product $product): array => [$product->id => $availability->availableQuantity($product)]);
         $available = $catalog->filter(fn (Product $product): bool => $availableQuantities[$product->id] > 0);
         $categories = $available->pluck('category')->filter()->unique('id')->sortBy(fn ($category): string => $category->name)->values();
@@ -221,16 +243,23 @@ new class extends Component {
         $selected = $catalog->keyBy('id');
         $missingIds = array_diff($selectedIds, $selected->keys()->all());
         if ($missingIds !== []) {
-            $selected = $selected->union(Product::withTrashed()->with(['discounts', 'recipes.inventoryItem'])->whereIn('id', $missingIds)->get()->keyBy('id'));
+            $selected = $selected->union(
+                Product::withTrashed()
+                    ->select(['id', 'name', 'price', 'image_url', 'deleted_at'])
+                    ->with(['discounts' => $activeDiscounts])
+                    ->whereIn('id', $missingIds)
+                    ->get()
+                    ->keyBy('id'),
+            );
         }
 
-        $cartRows = collect($this->quantities)->map(function ($value, $id) use ($selected, $availability): ?array {
+        $cartRows = collect($this->quantities)->map(function ($value, $id) use ($selected, $availableQuantities): ?array {
             $quantity = $this->validQuantity($value);
             if ($quantity === 0) {
                 return null;
             }
             $product = ctype_digit((string) $id) ? $selected->get((int) $id) : null;
-            $portions = $product && ! $product->trashed() ? $availability->availableQuantity($product) : 0;
+            $portions = $product && ! $product->trashed() ? ($availableQuantities[$product->id] ?? 0) : 0;
             $price = $product ? ProductAvailability::hundredths($product->active_price) : 0;
 
             return [
@@ -245,7 +274,9 @@ new class extends Component {
             ];
         })->filter()->values();
 
-        $owned = Order::query()->where('device_id', $this->deviceId);
+        $owned = Order::query()
+            ->select(['id', 'order_number', 'status', 'order_type', 'table_number', 'total_amount', 'created_at'])
+            ->where('device_id', $this->deviceId);
         $activeOrders = (clone $owned)->whereNotIn('status', self::TERMINAL_STATUSES)->latest()->orderByDesc('id')->get();
         $historyOrders = (clone $owned)->whereIn('status', self::TERMINAL_STATUSES)->latest()->orderByDesc('id')->limit(10)->get();
 
@@ -257,6 +288,7 @@ new class extends Component {
             'lowStockThreshold' => self::LOW_STOCK_THRESHOLD,
             'hasAvailableProducts' => $available->isNotEmpty(),
             'cartRows' => $cartRows,
+            'cartQuantitiesByProduct' => $cartRows->pluck('quantity', 'key')->all(),
             'cartQuantity' => $cartRows->sum('quantity'),
             'cartTotal' => $cartRows->sum('subtotal'),
             'cartBlocked' => $cartRows->isEmpty() || $cartRows->contains('invalid', true),
@@ -304,7 +336,7 @@ new class extends Component {
 
                 <div class="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:gap-4 md:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3">
                     @forelse($products as $product)
-                        @php($quantity = $cartRows->firstWhere('key', (string) $product->id)['quantity'] ?? 0)
+                        @php($quantity = $cartQuantitiesByProduct[(string) $product->id] ?? 0)
                         <article wire:key="customer-product-{{ $product->id }}" class="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-pos-border bg-pos-surface shadow-sm">
                             <x-customer-product-image :path="$product->image_url" wire:key="customer-image-menu-{{ $product->id }}-{{ md5((string) $product->image_url) }}" class="aspect-[6/5] w-full" />
                             <div class="flex flex-1 flex-col gap-2 p-3 sm:p-4">

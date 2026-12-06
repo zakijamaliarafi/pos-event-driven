@@ -5,6 +5,7 @@ namespace App\Domain\Orders;
 use App\Domain\Catalog\ProductAvailability;
 use App\Domain\Events\RecordDomainEvent;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\Product;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -44,9 +45,17 @@ final class SubmitOrder
                 return Order::findOrFail($submission->order_id);
             }
 
-            $productIds = collect($data['cart'])->pluck('id');
+            $productIds = array_column($data['cart'], 'id');
             $products = Product::query()
-                ->with(['discounts', 'recipes.inventoryItem'])
+                ->select(['id', 'price'])
+                ->with([
+                    'discounts' => fn ($query) => $query->where('is_active', true)->select([
+                        'discounts.id', 'discount_type', 'discount_value', 'schedule_type',
+                        'start_date', 'end_date', 'routine_day', 'start_time', 'end_time', 'is_active',
+                    ]),
+                    'recipes:id,product_id,inventory_item_id,quantity_required',
+                    'recipes.inventoryItem:id,current_stock,reserved_stock',
+                ])
                 ->whereIn('id', $productIds)
                 ->get()
                 ->keyBy('id');
@@ -56,30 +65,37 @@ final class SubmitOrder
 
             foreach ($data['cart'] as $item) {
                 $product = $products->get($item['id']);
+                $portions = $product ? $this->availability->portionsIfValid($product) : null;
 
-                if (! $product || ! $this->availability->hasValidRecipe($product)) {
+                if ($portions === null) {
                     throw ValidationException::withMessages(['cart' => __('orders.errors.product_unavailable')]);
                 }
 
-                if ($this->availability->availableQuantity($product) < $item['qty']) {
+                if ($portions < $item['qty']) {
                     throw ValidationException::withMessages(['cart' => __('orders.errors.cart_changed')]);
                 }
 
                 $price = (float) $product->active_price;
                 $subtotal = round($price * $item['qty'], 2);
                 $total = round($total + $subtotal, 2);
+                $snapshot = [];
+                foreach ($product->recipes as $recipe) {
+                    $snapshot[] = [
+                        'inventory_item_id' => $recipe->inventory_item_id,
+                        'quantity_required' => (float) $recipe->quantity_required,
+                    ];
+                }
+
                 $lines[] = [
                     'product_id' => $product->id,
                     'quantity' => $item['qty'],
                     'unit_price' => $price,
                     'subtotal' => $subtotal,
-                    'recipe_snapshot' => $product->recipes->map(fn ($recipe): array => [
-                        'inventory_item_id' => $recipe->inventory_item_id,
-                        'quantity_required' => (float) $recipe->quantity_required,
-                    ])->all(),
+                    'recipe_snapshot' => json_encode($snapshot, JSON_THROW_ON_ERROR),
                 ];
             }
 
+            $now = now();
             $order = Order::create([
                 'order_number' => 'OTP-'.Str::upper(Str::random(12)),
                 'device_id' => $deviceId,
@@ -90,10 +106,18 @@ final class SubmitOrder
                 'status' => 'awaiting_inventory',
                 'total_amount' => $total,
                 'payment_method' => 'cash',
+                'version' => 1,
             ]);
 
-            $order->items()->createMany($lines);
-            $this->events->record($order, 'OrderSubmitted', [
+            foreach ($lines as &$line) {
+                $line['order_id'] = $order->id;
+                $line['created_at'] = $now;
+                $line['updated_at'] = $now;
+            }
+            unset($line);
+
+            OrderItem::insert($lines);
+            $this->events->recordCreated($order, 'OrderSubmitted', [
                 'order_id' => $order->id,
                 'order_number' => $order->order_number,
                 'total_amount' => $order->total_amount,

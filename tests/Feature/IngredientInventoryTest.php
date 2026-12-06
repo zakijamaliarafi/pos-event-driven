@@ -236,3 +236,61 @@ test('demo catalog seeds availability entirely through ingredients and recipes',
     expect(app(ProductAvailability::class)->availableQuantity($product))->toBe(50)
         ->and(DB::table('domain_outbox')->where('event_name', 'ProductStockAdjusted')->count())->toBe(0);
 });
+
+test('multi-item order submission and reservation batch SQL writes and update each ingredient once', function () {
+    $ingredients = InventoryItem::factory()->count(3)->create(['current_stock' => 10, 'low_stock_threshold' => 9]);
+    $products = Product::factory()->count(2)->create();
+    Recipe::create(['product_id' => $products[0]->id, 'inventory_item_id' => $ingredients[0]->id, 'quantity_required' => 2]);
+    Recipe::create(['product_id' => $products[0]->id, 'inventory_item_id' => $ingredients[1]->id, 'quantity_required' => 1]);
+    Recipe::create(['product_id' => $products[1]->id, 'inventory_item_id' => $ingredients[2]->id, 'quantity_required' => 2]);
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    try {
+        $order = app(SubmitOrder::class)->handle([
+            'order_type' => 'takeaway',
+            'customer_name' => 'Batch check',
+            'cart' => [
+                ['id' => $products[0]->id, 'qty' => 1],
+                ['id' => $products[1]->id, 'qty' => 1],
+            ],
+        ], idempotencyKey: (string) Str::uuid(), deviceId: '11111111-1111-4111-8111-111111111111');
+        $submitQueries = array_column(DB::getQueryLog(), 'query');
+    } finally {
+        DB::disableQueryLog();
+    }
+
+    expect(collect($submitQueries)->filter(fn (string $sql) => str_starts_with($sql, 'insert into `order_items`')))->toHaveCount(1)
+        ->and(collect($submitQueries)->filter(fn (string $sql) => str_starts_with($sql, 'update `orders`')))->toBeEmpty();
+
+    $submittedId = DB::table('domain_outbox')->where('event_name', 'OrderSubmitted')->value('id');
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    try {
+        app(ProcessDomainEvent::class)->process($submittedId);
+        $reserveQueries = array_column(DB::getQueryLog(), 'query');
+    } finally {
+        DB::disableQueryLog();
+    }
+
+    expect(collect($reserveQueries)->filter(fn (string $sql) => str_starts_with($sql, 'update `inventory_items`')))->toHaveCount(3)
+        ->and(collect($reserveQueries)->filter(fn (string $sql) => str_starts_with($sql, 'insert into `stock_reservations`')))->toHaveCount(1)
+        ->and(collect($reserveQueries)->filter(fn (string $sql) => str_starts_with($sql, 'insert into `domain_outbox`')))->toHaveCount(1);
+
+    drainIngredientInventoryEvents();
+    app(TransitionOrder::class)->verify($order->id);
+    $verifiedId = DB::table('domain_outbox')->where('event_name', 'OrderVerified')->value('id');
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    try {
+        app(ProcessDomainEvent::class)->process($verifiedId);
+        $consumeQueries = array_column(DB::getQueryLog(), 'query');
+    } finally {
+        DB::disableQueryLog();
+    }
+
+    expect(collect($consumeQueries)->filter(fn (string $sql) => str_starts_with($sql, 'select * from `inventory_items`')))->toHaveCount(1)
+        ->and(collect($consumeQueries)->filter(fn (string $sql) => str_starts_with($sql, 'update `inventory_items`')))->toHaveCount(3)
+        ->and(collect($consumeQueries)->filter(fn (string $sql) => str_starts_with($sql, 'update `stock_reservations`')))->toHaveCount(1);
+});

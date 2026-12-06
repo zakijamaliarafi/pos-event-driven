@@ -56,13 +56,19 @@ class Product extends Model
     protected function activePrice(): Attribute
     {
         return Attribute::make(
-            get: function () {
+            get: function (): float {
+                $basePrice = (float) $this->price;
+
+                if ($this->discounts->isEmpty()) {
+                    return round($basePrice, 2);
+                }
+
                 $now = Carbon::now();
                 $todayDate = $now->toDateString();
                 $currentDay = $now->dayOfWeek; // 0 (Sun) to 6 (Sat)
                 $currentTime = $now->format('H:i:s');
 
-                $bestPrice = $this->price;
+                $bestPrice = $basePrice;
 
                 // Loop through all assigned discounts to find the best active one
                 foreach ($this->discounts as $discount) {
@@ -93,16 +99,16 @@ class Product extends Model
 
                     // If the time constraint matches, apply the math
                     if ($isValid) {
-                        $calculatedPrice = $this->price;
+                        $calculatedPrice = $basePrice;
 
                         if ($discount->discount_type === 'percentage') {
                             $calculatedPrice =
-                                $this->price -
-                                $this->price *
+                                $basePrice -
+                                $basePrice *
                                     ($discount->discount_value / 100);
                         } elseif ($discount->discount_type === 'fixed_amount') {
                             $calculatedPrice =
-                                $this->price - $discount->discount_value;
+                                $basePrice - $discount->discount_value;
                         }
 
                         // Prevent negative prices just in case
@@ -117,6 +123,6 @@ class Product extends Model
 
                 return round($bestPrice, 2);
             },
-        );
+        )->shouldCache();
     }
 }

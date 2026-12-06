@@ -26,7 +26,8 @@ CREATE TABLE `discounts` (
 `updated_at` timestamp NULL DEFAULT NULL,
 `deleted_at` timestamp NULL DEFAULT NULL,
 `version` bigint unsigned NOT NULL DEFAULT '0',
-PRIMARY KEY (`id`)
+PRIMARY KEY (`id`),
+KEY `discounts_deleted_at_is_active_index` (`deleted_at`,`is_active`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 SQL);
     }

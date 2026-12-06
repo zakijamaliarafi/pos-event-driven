@@ -2,6 +2,7 @@
 
 namespace App\Domain\Inventory;
 
+use App\Console\Commands\DispatchBroadcasts;
 use App\Domain\Events\DomainEvent;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -16,23 +17,45 @@ final class IngredientNotificationConsumer
             return;
         }
         $data = $event->payload;
+        $now = now();
         if ($data['episode_started']) {
-            foreach (User::query()->whereHas('roles', fn ($query) => $query->where('name', 'manager')->where('guard_name', 'web'))->get() as $manager) {
-                $id = (string) Uuid::uuid5(Uuid::NAMESPACE_URL, 'pos:ingredient:'.$data['episode_id'].':'.$manager->id);
-                DB::table('notifications')->insertOrIgnore([
-                    'id' => $id, 'type' => 'ingredient.low-stock',
-                    'notifiable_type' => $manager->getMorphClass(), 'notifiable_id' => $manager->id,
-                    'data' => json_encode($data + ['title' => 'Stok bahan rendah', 'message' => $data['name'].': tersedia '.$data['available'].' '.$data['unit'].' (batas '.$data['threshold'].').', 'url' => '/ingredient'], JSON_THROW_ON_ERROR),
-                    'created_at' => now(), 'updated_at' => now(),
-                ]);
+            $managers = User::query()
+                ->select(['id'])
+                ->whereHas('roles', fn ($query) => $query->where('name', 'manager')->where('guard_name', 'web'))
+                ->get();
+
+            if ($managers->isNotEmpty()) {
+                $morphClass = $managers->first()->getMorphClass();
+                $encodedData = json_encode($data + [
+                    'title' => 'Stok bahan rendah',
+                    'message' => $data['name'].': tersedia '.$data['available'].' '.$data['unit'].' (batas '.$data['threshold'].').',
+                    'url' => '/ingredient',
+                ], JSON_THROW_ON_ERROR);
+
+                $rows = [];
+                foreach ($managers as $manager) {
+                    $rows[] = [
+                        'id' => (string) Uuid::uuid5(Uuid::NAMESPACE_URL, 'pos:ingredient:'.$data['episode_id'].':'.$manager->id),
+                        'type' => 'ingredient.low-stock',
+                        'notifiable_type' => $morphClass,
+                        'notifiable_id' => $manager->id,
+                        'data' => $encodedData,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                }
+
+                DB::table('notifications')->insertOrIgnore($rows);
             }
         }
+        $intentId = (string) Str::uuid();
         DB::table('broadcast_outbox')->insert([
-            'id' => (string) Str::uuid(), 'source_event_id' => $event->id,
+            'id' => $intentId, 'source_event_id' => $event->id,
             'message_key' => 'inventory:'.$event->id, 'event_name' => 'inventory.changed',
             'broadcast_connection' => config('broadcasting.default') ?? 'null',
             'channels' => json_encode(['private-manager.inventory']),
-            'payload' => json_encode(['ingredient_id' => $data['ingredient_id']]), 'created_at' => now(),
+            'payload' => json_encode(['ingredient_id' => $data['ingredient_id']]), 'created_at' => $now,
         ]);
+        DispatchBroadcasts::nudge($intentId);
     }
 }

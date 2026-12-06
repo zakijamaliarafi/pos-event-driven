@@ -7,4 +7,5 @@ return [
     'domain_max_delivery_cycles' => 3,
     'domain_recovery_delays' => [60, 300],
     'broadcast_queue' => env('POS_BROADCAST_QUEUE', 'default'),
+    'fast_outbox_dispatch' => (bool) env('POS_FAST_OUTBOX_DISPATCH', env('QUEUE_CONNECTION') === 'redis'),
 ];

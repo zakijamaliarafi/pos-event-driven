@@ -2,10 +2,13 @@
 
 namespace App\Domain\Events;
 
+use App\Jobs\DeliverDomainEvent;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Throwable;
 
@@ -48,6 +51,58 @@ final class DomainEventRecovery
                         ->whereColumn('domain_event_receipts.consumer', 'domain_outbox.blocked_consumer');
                 });
             });
+    }
+
+    public function isRowEligible(?object $row): bool
+    {
+        if ($row === null || $row->processed_at !== null || $row->quarantined_at !== null) {
+            return false;
+        }
+
+        $now = now();
+
+        if ($row->next_attempt_at !== null && ! Carbon::parse($row->next_attempt_at)->lessThanOrEqualTo($now)) {
+            return false;
+        }
+
+        if ($row->dispatched_at !== null && ! Carbon::parse($row->dispatched_at)->lessThan($now->copy()->subMinute())) {
+            return false;
+        }
+
+        if ($row->blocked_event_id !== null) {
+            return DB::table('domain_event_receipts')
+                ->where('event_id', $row->blocked_event_id)
+                ->where('consumer', $row->blocked_consumer)
+                ->exists();
+        }
+
+        return true;
+    }
+
+    public function dispatchEvent(string $id): int
+    {
+        return DB::transaction(function () use ($id): int {
+            $row = DB::table('domain_outbox')->where('id', $id)->lockForUpdate()->first();
+            if (! $this->isRowEligible($row)) {
+                return 0;
+            }
+
+            $deliveryId = $row->active_delivery_id ?? (string) Str::uuid();
+            $job = new DeliverDomainEvent($id, $deliveryId);
+            $job->onConnection('redis')->beforeCommit();
+            Queue::connection('redis')->push($job, '', config('pos.domain_queue', 'domain'));
+
+            DB::table('domain_outbox')->where('id', $id)->update([
+                'active_delivery_id' => $deliveryId,
+                'dispatched_at' => now(),
+                'attempts' => DB::raw('attempts + 1'),
+                'next_attempt_at' => null,
+                'blocked_event_id' => null,
+                'blocked_consumer' => null,
+            ]);
+
+            return 1;
+        });
     }
 
     public function canProcess(?object $row, ?string $deliveryId): bool

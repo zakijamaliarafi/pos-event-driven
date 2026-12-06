@@ -2,6 +2,18 @@ import './echo';
 import './customer-order-ui';
 
 const subscribedOrders = new Set();
+let refreshTimer = null;
+
+function scheduleCustomerOrderRefresh() {
+    if (refreshTimer !== null) {
+        clearTimeout(refreshTimer);
+    }
+
+    refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        window.Livewire?.dispatch('customer-order-view-changed');
+    }, 100);
+}
 
 function subscribeToOrder(orderId) {
     const id = Number(orderId);
@@ -12,7 +24,7 @@ function subscribeToOrder(orderId) {
 
     subscribedOrders.add(id);
     window.Echo.private(`customer.order.${id}`)
-        .listen('.order.changed', () => window.Livewire?.dispatch('customer-order-view-changed'));
+        .listen('.order.changed', scheduleCustomerOrderRefresh);
 }
 
 function subscribeToVisibleOrders() {

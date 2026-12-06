@@ -18,7 +18,10 @@ use Illuminate\Validation\ValidationException;
 
 final class ManageCatalog
 {
-    public function __construct(private RecordDomainEvent $events) {}
+    public function __construct(
+        private RecordDomainEvent $events,
+        private ReconcileIngredientStock $reconcile,
+    ) {}
 
     public function saveCategory(?int $id, string $name): Category
     {
@@ -132,7 +135,7 @@ final class ManageCatalog
 
             $ingredient->fill($data);
             $ingredient->save();
-            app(ReconcileIngredientStock::class)->handle($ingredient);
+            $this->reconcile->handle($ingredient);
             $this->events->record($ingredient, $id ? 'IngredientUpdated' : 'IngredientCreated', ['ingredient_id' => $ingredient->id, 'on_hand' => $ingredient->current_stock]);
 
             return $ingredient;
@@ -150,7 +153,7 @@ final class ManageCatalog
 
             $this->events->record($ingredient, 'IngredientDeleted', ['ingredient_id' => $id]);
             $ingredient->delete();
-            app(ReconcileIngredientStock::class)->handle($ingredient);
+            $this->reconcile->handle($ingredient);
         });
     }
 

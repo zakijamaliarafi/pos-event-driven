@@ -31,10 +31,27 @@ final class ProcessDomainEvent
         $consumerName = null;
         try {
             $event = DomainEvent::fromRow($row);
+            $previousEventId = null;
+            $readyPredecessors = [];
+
+            if ($event->aggregateVersion > 1) {
+                $previousEventId = DB::table('domain_outbox')
+                    ->where('aggregate_type', $event->aggregateType)
+                    ->where('aggregate_id', $event->aggregateId)
+                    ->where('aggregate_version', $event->aggregateVersion - 1)
+                    ->value('id');
+
+                if ($previousEventId !== null) {
+                    $readyPredecessors = array_fill_keys(
+                        DB::table('domain_event_receipts')->where('event_id', $previousEventId)->pluck('consumer')->all(),
+                        true,
+                    );
+                }
+            }
 
             foreach ([$this->inventory, $this->orders, $this->projections, $this->notifications, $this->ingredientNotifications] as $consumer) {
                 $consumerName = $consumer::class;
-                $continue = DB::transaction(function () use ($consumer, $event, $deliveryId): bool {
+                $continue = DB::transaction(function () use ($consumer, $event, $deliveryId, $previousEventId, &$readyPredecessors): bool {
                     $current = DB::table('domain_outbox')->where('id', $event->id)->lockForUpdate()->first();
                     if (! $this->recovery->canProcess($current, $deliveryId)) {
                         return false;
@@ -45,17 +62,15 @@ final class ProcessDomainEvent
                         return true;
                     }
 
-                    if ($event->aggregateVersion > 1) {
-                        $previousEventId = DB::table('domain_outbox')
-                            ->where('aggregate_type', $event->aggregateType)
-                            ->where('aggregate_id', $event->aggregateId)
-                            ->where('aggregate_version', $event->aggregateVersion - 1)
-                            ->value('id');
-
-                        if ($previousEventId !== null && ! DB::table('domain_event_receipts')
-                            ->where('event_id', $previousEventId)->where('consumer', $name)->exists()) {
+                    if ($previousEventId !== null && ! isset($readyPredecessors[$name])) {
+                        if (! DB::table('domain_event_receipts')
+                            ->where('event_id', $previousEventId)
+                            ->where('consumer', $name)
+                            ->exists()) {
                             throw new AggregateEventNotReady($previousEventId, $name);
                         }
+
+                        $readyPredecessors[$name] = true;
                     }
 
                     $consumer->handle($event);

@@ -24,6 +24,7 @@ CREATE TABLE `products` (
 PRIMARY KEY (`id`),
 UNIQUE KEY `products_slug_unique` (`slug`),
 KEY `products_category_id_foreign` (`category_id`),
+KEY `products_deleted_at_name_id_index` (`deleted_at`,`name`,`id`),
 CONSTRAINT `products_category_id_foreign` FOREIGN KEY (`category_id`) REFERENCES `categories` (`id`) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 SQL);
