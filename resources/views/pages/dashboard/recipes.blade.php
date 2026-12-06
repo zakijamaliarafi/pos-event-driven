@@ -114,11 +114,16 @@ new class extends Component
         foreach ($product->recipes->sortBy('inventory_item_id') as $recipe) {
             $this->recipeRows[(string) Str::uuid()] = [
                 'inventory_item_id' => (string) $recipe->inventory_item_id,
-                'quantity_required' => $recipe->quantity_required,
+                'quantity_required' => $this->formatRecipeQuantity((string) $recipe->quantity_required),
             ];
         }
         $this->originalRecipeRows = $this->recipeRows;
         $this->showRecipeModal = true;
+    }
+
+    private function formatRecipeQuantity(string $quantity): string
+    {
+        return str_contains($quantity, '.') ? rtrim(rtrim($quantity, '0'), '.') : $quantity;
     }
 
     public function addRecipeRow(): void
@@ -436,7 +441,7 @@ new class extends Component
                                 <flux:field>
                                     <flux:label for="recipe-quantity-{{ $key }}">Jumlah per porsi</flux:label>
                                     <flux:input.group>
-                                        <flux:input id="recipe-quantity-{{ $key }}" wire:model="recipeRows.{{ $key }}.quantity_required" type="number" inputmode="decimal" min="0.01" max="999999.99" step="0.01" aria-describedby="recipe-unit-{{ $key }}" />
+                                        <flux:input id="recipe-quantity-{{ $key }}" wire:model="recipeRows.{{ $key }}.quantity_required" type="number" inputmode="decimal" min="0.01" max="999999.99" step="any" aria-describedby="recipe-unit-{{ $key }}" />
                                         <flux:input.group.suffix><span id="recipe-unit-{{ $key }}" class="max-w-20 truncate" title="{{ $selectedIngredient?->unit }}">{{ $selectedIngredient?->unit ?? '—' }}</span></flux:input.group.suffix>
                                     </flux:input.group>
                                     <flux:error name="recipeRows.{{ $key }}.quantity_required" />

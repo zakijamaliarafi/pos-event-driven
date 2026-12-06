@@ -80,7 +80,7 @@ test('recipe draft editing saves the complete recipe and excludes ingredients in
     $page = Livewire::test('pages::dashboard.recipes')->call('editProductRecipe', $product->id)
         ->assertSet('showRecipeModal', true)->assertSet('editingRecipeProductId', $product->id);
     $key = array_key_first($page->get('recipeRows'));
-    $page->assertSet('recipeRows.'.$key.'.quantity_required', '2.00')->call('addRecipeRow');
+    $page->assertSet('recipeRows.'.$key.'.quantity_required', '2')->call('addRecipeRow');
     $newKey = array_key_last($page->get('recipeRows'));
     $page->set('recipeRows.'.$newKey.'.inventory_item_id', (string) $second->id)
         ->set('recipeRows.'.$newKey.'.quantity_required', '0.25')
@@ -161,7 +161,7 @@ test('recipe conflicts preserve the draft and require explicit reload', function
         ->assertSet('recipeRows.'.$key.'.quantity_required', '4')->assertSee('Muat ulang resep')->call('requestRecipeReload')
         ->assertSet('showRecipeDiscardConfirmation', true)->assertSee('Muat ulang dan buang')->call('discardRecipeChanges')
         ->assertSet('recipeConflict', false)->assertHasNoErrors()->assertSet('recipeExpectedVersion', 1);
-    expect(array_values($page->get('recipeRows'))[0]['quantity_required'])->toBe('3.00');
+    expect(array_values($page->get('recipeRows'))[0]['quantity_required'])->toBe('3');
     $page->call('saveWholeRecipe')->assertSet('showRecipeModal', false);
     expect($product->fresh()->version)->toBe(1);
 });
@@ -208,6 +208,33 @@ test('deleted products retain the recipe draft with a useful error', function ()
     $page->call('saveWholeRecipe')->assertHasErrors('recipeForm')->assertSet('recipeRows', $draft)
         ->assertSet('showRecipeModal', true)->assertSee(__('catalog.errors.recipe_product_missing'));
     expect(DB::table('domain_outbox')->count())->toBe(0);
+});
+
+test('recipe editor trims trailing decimal zeros when loading and uses step any', function () {
+    $product = Product::factory()->withRecipe(10, 2)->create();
+    $half = InventoryItem::factory()->create(['name' => 'Bahan setengah', 'unit' => 'liter']);
+    $fractional = InventoryItem::factory()->create(['name' => 'Bahan pecahan', 'unit' => 'kg']);
+    $product->recipes()->create(['inventory_item_id' => $half->id, 'quantity_required' => '0.50']);
+    $product->recipes()->create(['inventory_item_id' => $fractional->id, 'quantity_required' => '4.99']);
+
+    $page = Livewire::test('pages::dashboard.recipes')->call('editProductRecipe', $product->id);
+    $quantities = collect($page->get('recipeRows'))->pluck('quantity_required', 'inventory_item_id')->all();
+    $firstId = $product->recipes()->orderBy('inventory_item_id')->first()->inventory_item_id;
+
+    expect($quantities)->toBe([
+        (string) $firstId => '2',
+        (string) $half->id => '0.5',
+        (string) $fractional->id => '4.99',
+    ]);
+
+    $document = new DOMDocument;
+    @$document->loadHTML($page->html());
+    $inputs = (new DOMXPath($document))->query('//input[starts-with(@id, "recipe-quantity-")]');
+    expect($inputs->length)->toBe(3);
+    foreach ($inputs as $input) {
+        expect($input->getAttribute('step'))->toBe('any')
+            ->and($input->getAttribute('min'))->toBe('0.01');
+    }
 });
 
 test('failed recipe saves retain the draft and can be retried', function () {
