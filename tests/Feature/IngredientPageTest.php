@@ -24,19 +24,22 @@ beforeEach(function () {
 
 test('ingredient page renders stock quantities and responsive controls', function () {
     InventoryItem::factory()->create(['name' => 'Susu segar', 'unit' => 'ml', 'current_stock' => '12.55', 'reserved_stock' => '2.15']);
+    InventoryItem::factory()->create(['name' => 'Tahu pong', 'unit' => 'potong', 'current_stock' => '85.00', 'reserved_stock' => '45.00']);
     InventoryItem::factory()->create(['name' => 'Bahan dihapus'])->delete();
     $response = $this->get(route('menu.ingredient'))->assertOk()
         ->assertSee('Kelola Bahan')->assertSee('Cari nama bahan...')->assertSee('Status stok')
         ->assertSee('Stok total')->assertSee('Dicadangkan')->assertSee('Stok tersedia')
         ->assertSee('12,55 ml')->assertSee('2,15 ml')->assertSee('10,40 ml')
-        ->assertDontSee('wire:click="refreshIngredients"', false)->assertSee('Tambah bahan')->assertSee('Menampilkan 1 sampai 1 dari 1 bahan')
+        ->assertSee('85 potong')->assertSee('45 potong')->assertSee('40 potong')
+        ->assertDontSee('85,00 potong')->assertDontSee('45,00 potong')->assertDontSee('40,00 potong')
+        ->assertDontSee('wire:click="refreshIngredients"', false)->assertSee('Tambah bahan')->assertSee('Menampilkan 1 sampai 2 dari 2 bahan')
         ->assertSee('aria-label="Ubah bahan Susu segar"', false)->assertSee('aria-label="Hapus bahan Susu segar"', false)
         ->assertDontSee('Bahan dihapus')->assertDontSee('wire:poll', false);
     $document = new DOMDocument;
     @$document->loadHTML($response->getContent());
     $xpath = new DOMXPath($document);
     expect($xpath->query('//main//h1')->length)->toBe(1)
-        ->and($xpath->query('//table/tbody/tr')->length)->toBe(1)->and($xpath->query('//article')->length)->toBe(1);
+        ->and($xpath->query('//table/tbody/tr')->length)->toBe(2)->and($xpath->query('//article')->length)->toBe(2);
 });
 
 test('ingredient stock status uses unreserved hundredths and threshold boundaries', function (string $stock, string $reserved, string $threshold, string $available, string $status, string $filter) {
@@ -45,9 +48,9 @@ test('ingredient stock status uses unreserved hundredths and threshold boundarie
         ->assertViewHas('ingredientOverview', fn ($rows) => $rows[$ingredient->id] === ['available' => $available, 'status' => $status])
         ->set('ingredientStatusFilter', $filter)->assertViewHas('ingredientRows', fn ($rows) => $rows->modelKeys() === [$ingredient->id]);
 })->with([
-    ['0', '0', '0', '0,00', 'Habis', 'empty'], ['2', '2', '1', '0,00', 'Habis', 'empty'],
-    ['1', '2', '1', '0,00', 'Habis', 'empty'], ['0.29', '0.10', '0.19', '0,19', 'Rendah', 'low'],
-    ['3', '1', '3', '2,00', 'Rendah', 'low'], ['0.30', '0.10', '0.19', '0,20', 'Cukup', 'sufficient'],
+    ['0', '0', '0', '0', 'Habis', 'empty'], ['2', '2', '1', '0', 'Habis', 'empty'],
+    ['1', '2', '1', '0', 'Habis', 'empty'], ['0.29', '0.10', '0.19', '0,19', 'Rendah', 'low'],
+    ['3', '1', '3', '2', 'Rendah', 'low'], ['0.30', '0.10', '0.19', '0,20', 'Cukup', 'sufficient'],
     ['0.01', '0', '0', '0,01', 'Cukup', 'sufficient'],
 ]);
 
@@ -205,7 +208,7 @@ test('ingredient deletion explains blockers and rechecks late changes', function
     }
     if (! $late) {
         $page->call('requestIngredientDelete', $ingredient->id)->assertSee('Bahan belum dapat dihapus.')
-            ->assertSee($blocker === 'recipe' ? 'Dipakai dalam 1 resep.' : 'Masih ada 1,00 g');
+            ->assertSee($blocker === 'recipe' ? 'Dipakai dalam 1 resep.' : 'Masih ada 1 g');
     }
     $page->call('deleteIngredient')->assertHasErrors('ingredientDelete')->assertSet('showIngredientDeleteModal', true)
         ->assertSee(__('catalog.errors.ingredient_has_recipes'));
@@ -253,4 +256,37 @@ test('ingredient overview handles long names and all stock states', function () 
     $response = $this->get(route('menu.ingredient'))->assertOk()->assertSee('Menampilkan 1 sampai 10 dari 12 bahan')
         ->assertSee('B Tepung beras untuk adonan tahu dengan nama bahan yang sangat panjang')
         ->assertSee('10,19 g')->assertSee('Habis')->assertSee('Rendah')->assertSee('Cukup');
+});
+
+test('ingredient editor simplifies whole numbers in summary and inputs while keeping decimals', function () {
+    $whole = InventoryItem::factory()->create([
+        'name' => 'Tahu pong',
+        'unit' => 'potong',
+        'current_stock' => '85.00',
+        'reserved_stock' => '45.00',
+        'low_stock_threshold' => '20.00',
+    ]);
+    $fractional = InventoryItem::factory()->create([
+        'name' => 'Gula pasir',
+        'unit' => 'kg',
+        'current_stock' => '12.55',
+        'reserved_stock' => '2.15',
+        'low_stock_threshold' => '3.50',
+    ]);
+
+    Livewire::test('pages::dashboard.ingredients')
+        ->call('editIngredient', $whole->id)
+        ->assertSet('ingredientStock', '85')
+        ->assertSet('ingredientThreshold', '20')
+        ->assertSee('45 potong')
+        ->assertSee('40 potong')
+        ->assertDontSee('45,00 potong')
+        ->assertDontSee('40,00 potong')
+        ->call('requestIngredientClose')
+        ->assertSet('showIngredientModal', false)
+        ->call('editIngredient', $fractional->id)
+        ->assertSet('ingredientStock', '12.55')
+        ->assertSet('ingredientThreshold', '3.50')
+        ->assertSee('2,15 kg')
+        ->assertSee('10,40 kg');
 });

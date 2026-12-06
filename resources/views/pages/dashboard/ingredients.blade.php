@@ -104,8 +104,8 @@ new class extends Component
         $this->ingredientId = $id;
         $this->ingredientName = $ingredient->name;
         $this->ingredientUnit = $ingredient->unit;
-        $this->ingredientStock = (string) $ingredient->current_stock;
-        $this->ingredientThreshold = (string) $ingredient->low_stock_threshold;
+        $this->ingredientStock = $this->formatInputQuantity((string) $ingredient->current_stock);
+        $this->ingredientThreshold = $this->formatInputQuantity((string) $ingredient->low_stock_threshold);
         $this->originalIngredientDraft = $this->ingredientDraft();
         $this->showIngredientModal = true;
     }
@@ -227,29 +227,57 @@ new class extends Component
         session()->flash('message', __('catalog.messages.ingredient_deleted'));
     }
 
+    private function availableHundredths(InventoryItem $ingredient): int
+    {
+        return max(0, ProductAvailability::hundredths($ingredient->current_stock) - ProductAvailability::hundredths($ingredient->reserved_stock));
+    }
+
+    private function formatStock(string|int|float $quantity): string
+    {
+        return self::formatHundredths(ProductAvailability::hundredths($quantity));
+    }
+
+    private static function formatHundredths(int $hundredths): string
+    {
+        return number_format($hundredths / 100, $hundredths % 100 === 0 ? 0 : 2, ',', '.');
+    }
+
+    private function formatInputQuantity(string $quantity): string
+    {
+        $hundredths = ProductAvailability::hundredths($quantity);
+
+        return $hundredths % 100 === 0
+            ? (string) intdiv($hundredths, 100)
+            : number_format($hundredths / 100, 2, '.', '');
+    }
+
     public function with(): array
     {
         $ingredientRows = InventoryItem::query()->withCount('recipes')
-                ->when(trim($this->ingredientSearch) !== '', fn (Builder $query): Builder => $query->where('name', 'like', '%'.trim($this->ingredientSearch).'%'))
-                ->when($this->ingredientStatusFilter === 'empty', fn (Builder $query): Builder => $query->whereRaw('current_stock - reserved_stock <= 0'))
-                ->when($this->ingredientStatusFilter === 'low', fn (Builder $query): Builder => $query->whereRaw('current_stock - reserved_stock > 0 AND current_stock - reserved_stock <= low_stock_threshold'))
-                ->when($this->ingredientStatusFilter === 'sufficient', fn (Builder $query): Builder => $query->whereRaw('current_stock - reserved_stock > 0 AND current_stock - reserved_stock > low_stock_threshold'))
-                ->orderBy('name')->orderBy('id')->paginate(10, pageName: 'ingredientsPage');
+            ->when(trim($this->ingredientSearch) !== '', fn (Builder $query): Builder => $query->where('name', 'like', '%'.trim($this->ingredientSearch).'%'))
+            ->when($this->ingredientStatusFilter === 'empty', fn (Builder $query): Builder => $query->whereRaw('current_stock - reserved_stock <= 0'))
+            ->when($this->ingredientStatusFilter === 'low', fn (Builder $query): Builder => $query->whereRaw('current_stock - reserved_stock > 0 AND current_stock - reserved_stock <= low_stock_threshold'))
+            ->when($this->ingredientStatusFilter === 'sufficient', fn (Builder $query): Builder => $query->whereRaw('current_stock - reserved_stock > 0 AND current_stock - reserved_stock > low_stock_threshold'))
+            ->orderBy('name')->orderBy('id')->paginate(10, pageName: 'ingredientsPage');
         $ingredientOverview = $ingredientRows->getCollection()->mapWithKeys(function (InventoryItem $ingredient): array {
-            $available = max(0, ProductAvailability::hundredths($ingredient->current_stock) - ProductAvailability::hundredths($ingredient->reserved_stock));
+            $available = $this->availableHundredths($ingredient);
 
             return [$ingredient->id => [
-                'available' => number_format($available / 100, 2, ',', '.'),
+                'available' => self::formatHundredths($available),
                 'status' => $available === 0 ? 'Habis' : ($available <= ProductAvailability::hundredths($ingredient->low_stock_threshold) ? 'Rendah' : 'Cukup'),
             ]];
         })->all();
+        $editingIngredient = $this->showIngredientModal && $this->ingredientId !== null ? InventoryItem::find($this->ingredientId) : null;
+        $deletingIngredient = $this->showIngredientDeleteModal ? InventoryItem::withCount('recipes')->find($this->deletingIngredientId) : null;
 
         return [
             'ingredientRows' => $ingredientRows,
             'ingredientOverview' => $ingredientOverview,
+            'formatStock' => fn (string|int|float $quantity): string => $this->formatStock($quantity),
             'hasIngredients' => InventoryItem::exists(),
-            'editingIngredient' => $this->showIngredientModal && $this->ingredientId !== null ? InventoryItem::find($this->ingredientId) : null,
-            'deletingIngredient' => $this->showIngredientDeleteModal ? InventoryItem::withCount('recipes')->find($this->deletingIngredientId) : null,
+            'editingIngredient' => $editingIngredient,
+            'editingAvailable' => $editingIngredient ? self::formatHundredths($this->availableHundredths($editingIngredient)) : null,
+            'deletingIngredient' => $deletingIngredient,
         ];
     }
 };
@@ -307,8 +335,8 @@ new class extends Component
                             <tr wire:key="ingredient-table-{{ $ingredient->id }}" class="hover:bg-pos-soft/50">
                                 <td class="py-5 pr-3 text-sm text-pos-muted tabular-nums">{{ $ingredientRows->firstItem() + $loop->index }}</td>
                                 <td class="py-5 pr-4"><p class="break-words font-semibold">{{ $ingredient->name }}</p><p class="mt-1 break-words text-sm text-pos-muted">{{ $ingredient->unit }}</p></td>
-                                <td class="break-words py-5 pr-3 text-sm tabular-nums">{{ number_format((float) $ingredient->current_stock, 2, ',', '.') }} {{ $ingredient->unit }}</td>
-                                <td class="break-words py-5 pr-3 text-sm text-pos-muted tabular-nums">{{ number_format((float) $ingredient->reserved_stock, 2, ',', '.') }} {{ $ingredient->unit }}</td>
+                                <td class="break-words py-5 pr-3 text-sm tabular-nums">{{ $formatStock($ingredient->current_stock) }} {{ $ingredient->unit }}</td>
+                                <td class="break-words py-5 pr-3 text-sm text-pos-muted tabular-nums">{{ $formatStock($ingredient->reserved_stock) }} {{ $ingredient->unit }}</td>
                                 <td class="break-words py-5 pr-3 text-sm font-semibold tabular-nums">{{ $overview['available'] }} {{ $ingredient->unit }}</td>
                                 <td class="py-5 pr-3"><span class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold {{ $overview['status'] === 'Habis' ? 'border-pos-danger-border bg-pos-danger-soft text-pos-danger' : 'border-pos-border bg-pos-soft text-pos-ink' }}">@if($overview['status'] === 'Rendah')<flux:icon.exclamation-triangle variant="mini" class="size-3.5 shrink-0" />@endif{{ $overview['status'] }}</span></td>
                                 <td class="py-5 text-right">
@@ -332,8 +360,8 @@ new class extends Component
                         <article wire:key="ingredient-card-{{ $ingredient->id }}" class="min-w-0 rounded-xl border border-pos-border p-4">
                             <div class="flex items-start justify-between gap-3"><div class="min-w-0"><h2 class="break-words font-semibold">{{ $ingredient->name }}</h2><p class="mt-1 break-words text-sm text-pos-muted">{{ $ingredient->unit }}</p></div><span class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold {{ $overview['status'] === 'Habis' ? 'border-pos-danger-border bg-pos-danger-soft text-pos-danger' : 'border-pos-border bg-pos-soft text-pos-ink' }}">@if($overview['status'] === 'Rendah')<flux:icon.exclamation-triangle variant="mini" class="size-3.5 shrink-0" />@endif{{ $overview['status'] }}</span></div>
                             <dl class="mt-4 grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
-                                <dt class="text-pos-muted">Stok total</dt><dd class="break-words text-right tabular-nums">{{ number_format((float) $ingredient->current_stock, 2, ',', '.') }} {{ $ingredient->unit }}</dd>
-                                <dt class="text-pos-muted">Dicadangkan</dt><dd class="break-words text-right tabular-nums">{{ number_format((float) $ingredient->reserved_stock, 2, ',', '.') }} {{ $ingredient->unit }}</dd>
+                                <dt class="text-pos-muted">Stok total</dt><dd class="break-words text-right tabular-nums">{{ $formatStock($ingredient->current_stock) }} {{ $ingredient->unit }}</dd>
+                                <dt class="text-pos-muted">Dicadangkan</dt><dd class="break-words text-right tabular-nums">{{ $formatStock($ingredient->reserved_stock) }} {{ $ingredient->unit }}</dd>
                                 <dt class="font-semibold">Stok tersedia</dt><dd class="break-words text-right font-semibold tabular-nums">{{ $overview['available'] }} {{ $ingredient->unit }}</dd>
                             </dl>
                             @if($ingredient->recipes_count > 0 || (float) $ingredient->reserved_stock > 0)<p class="mt-4 text-xs text-pos-muted">Belum dapat dihapus: {{ $ingredient->recipes_count > 0 ? 'dipakai dalam resep' : 'stok dicadangkan' }}.</p>@endif
@@ -373,7 +401,7 @@ new class extends Component
                     @if($editingIngredient)
                         <div class="rounded-xl border border-pos-border bg-pos-soft p-4 text-sm">
                             <p class="font-semibold">Stok tersimpan saat ini</p>
-                            <dl class="mt-2 grid grid-cols-2 gap-2"><dt class="text-pos-muted">Dicadangkan</dt><dd class="break-words text-right tabular-nums">{{ number_format((float) $editingIngredient->reserved_stock, 2, ',', '.') }} {{ $editingIngredient->unit }}</dd><dt class="text-pos-muted">Tersedia</dt><dd class="break-words text-right tabular-nums">{{ number_format(max(0, \App\Domain\Catalog\ProductAvailability::hundredths($editingIngredient->current_stock) - \App\Domain\Catalog\ProductAvailability::hundredths($editingIngredient->reserved_stock)) / 100, 2, ',', '.') }} {{ $editingIngredient->unit }}</dd></dl>
+                            <dl class="mt-2 grid grid-cols-2 gap-2"><dt class="text-pos-muted">Dicadangkan</dt><dd class="break-words text-right tabular-nums">{{ $formatStock($editingIngredient->reserved_stock) }} {{ $editingIngredient->unit }}</dd><dt class="text-pos-muted">Tersedia</dt><dd class="break-words text-right tabular-nums">{{ $editingAvailable }} {{ $editingIngredient->unit }}</dd></dl>
                         </div>
                     @endif
                     <div class="grid gap-5 sm:grid-cols-2">
@@ -399,7 +427,7 @@ new class extends Component
                     <div class="space-y-2 rounded-xl border border-pos-border bg-pos-soft p-4 text-sm">
                         <p class="font-semibold">Bahan belum dapat dihapus.</p>
                         @if($deletingIngredient->recipes_count > 0)<p>Dipakai dalam {{ $deletingIngredient->recipes_count }} resep. Hapus bahan dari resep terlebih dahulu.</p>@endif
-                        @if((float) $deletingIngredient->reserved_stock > 0)<p>Masih ada {{ number_format((float) $deletingIngredient->reserved_stock, 2, ',', '.') }} {{ $deletingIngredient->unit }} yang dicadangkan untuk pesanan.</p>@endif
+                        @if((float) $deletingIngredient->reserved_stock > 0)<p>Masih ada {{ $formatStock($deletingIngredient->reserved_stock) }} {{ $deletingIngredient->unit }} yang dicadangkan untuk pesanan.</p>@endif
                     </div>
                 @else
                     <p class="text-sm text-pos-muted">Bahan ini akan dihapus dari daftar bahan.</p>
