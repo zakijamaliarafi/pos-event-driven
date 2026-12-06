@@ -417,23 +417,6 @@ new class extends Component {
                     $selectedTotalUnits = $selectedOrder->items->sum('quantity');
                 @endphp
                 <div class="space-y-5">
-                    <div class="grid grid-cols-2 gap-1 rounded-xl border border-pos-border bg-pos-canvas p-1 text-center text-xs font-semibold" role="group" aria-label="Jenis pesanan">
-                        <span @class([
-                            'rounded-lg px-3 py-2',
-                            'bg-pos-surface font-bold text-pos-link shadow-xs' => $selectedOrder->order_type === 'dine_in',
-                            'text-pos-muted' => $selectedOrder->order_type !== 'dine_in',
-                        ])>
-                            {{ __('orders.type.dine_in') }}
-                        </span>
-                        <span @class([
-                            'rounded-lg px-3 py-2',
-                            'bg-pos-surface font-bold text-pos-link shadow-xs' => $selectedOrder->order_type === 'takeaway',
-                            'text-pos-muted' => $selectedOrder->order_type !== 'takeaway',
-                        ])>
-                            {{ __('orders.type.takeaway') }}
-                        </span>
-                    </div>
-
                     <dl class="space-y-3">
                         <div class="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-3">
                             <div>
@@ -463,10 +446,12 @@ new class extends Component {
                             </dd>
                         </div>
 
-                        <div class="rounded-xl border border-pos-border bg-pos-soft/60 px-3.5 py-3">
-                            <dt class="sr-only">Status pesanan</dt>
-                            <dd><x-cashier-order-status :order="$selectedOrder" /></dd>
-                        </div>
+                        @if($selectedOrder->status !== 'awaiting_payment')
+                            <div class="rounded-xl border border-pos-border bg-pos-soft/60 px-3.5 py-3">
+                                <dt class="sr-only">Status pesanan</dt>
+                                <dd><x-cashier-order-status :order="$selectedOrder" /></dd>
+                            </div>
+                        @endif
                     </dl>
 
                     <div class="space-y-3 border-t border-pos-border pt-4">
@@ -530,6 +515,9 @@ new class extends Component {
                 <flux:button
                     type="button"
                     variant="primary"
+                    icon="banknotes"
+                    icon:variant="outline"
+                    icon:class="size-5 shrink-0"
                     wire:click="openPayment({{ $selectedOrder->id }})"
                     wire:loading.attr="disabled"
                     wire:target="openPayment,pay"
@@ -538,7 +526,6 @@ new class extends Component {
                     class="min-h-12 w-full whitespace-normal font-semibold"
                     aria-label="Catat tunai {{ $selectedOrder->order_number }}"
                 >
-                    <flux:icon.banknotes class="size-5 shrink-0" />
                     <span wire:loading.remove wire:target="openPayment({{ $selectedOrder->id }})">Catat tunai</span>
                     <span wire:loading wire:target="openPayment({{ $selectedOrder->id }})">Membuka konfirmasi…</span>
                 </flux:button>
@@ -546,12 +533,14 @@ new class extends Component {
                 <flux:button
                     type="button"
                     variant="primary"
+                    icon="banknotes"
+                    icon:variant="outline"
+                    icon:class="size-5 shrink-0"
                     disabled
                     wire:key="cashier-pay-panel-{{ $selectedOrder?->id ?? 'none' }}-blocked"
                     class="min-h-12 w-full whitespace-normal font-semibold"
                 >
-                    <flux:icon.banknotes class="size-5 shrink-0" />
-                    <span>Catat tunai</span>
+                    Catat tunai
                 </flux:button>
             @endif
         </div>
@@ -569,7 +558,9 @@ new class extends Component {
                 @enderror
                 @if($confirmationOrder)
                     <x-cashier-order-identity :order="$confirmationOrder" />
-                    <x-cashier-order-status :order="$confirmationOrder" />
+                    @if($confirmationOrder->status !== 'awaiting_payment')
+                        <x-cashier-order-status :order="$confirmationOrder" />
+                    @endif
                     <ul class="space-y-3" aria-label="Rincian pembayaran">
                         @foreach($confirmationOrder->items as $item)
                             <li wire:key="cashier-confirm-item-{{ $item->id }}" class="flex items-start justify-between gap-3 text-sm">
