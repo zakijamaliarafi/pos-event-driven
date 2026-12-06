@@ -126,10 +126,16 @@ test('customer and cashier menus show ingredient portions and hide unavailable p
     $ingredient = $product->recipes()->firstOrFail()->inventoryItem;
     $ingredient->reserved_stock = 3;
     $ingredient->save();
+    Product::factory()->withRecipe(6)->create(['name' => 'Plenty stock product']);
     Product::factory()->create(['name' => 'No recipe product']);
     Product::factory()->withRecipe(0)->create(['name' => 'Depleted product']);
 
-    $this->get(route($routeName))->assertOk()->assertSee('Ingredient available product')->assertSee('Tersedia: 2')
+    $this->get(route($routeName))->assertOk()
+        ->assertSee('Ingredient available product')
+        ->assertSee('Tersisa 2')
+        ->assertSee('Plenty stock product')
+        ->assertDontSee('Tersisa 6')
+        ->assertDontSee('Tersedia:')
         ->assertDontSee('No recipe product')->assertDontSee('Depleted product')->assertDontSee('wire:poll', false);
 })->with(['customer.order']);
 

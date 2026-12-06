@@ -111,16 +111,42 @@ test('customer menu has distinct empty and unavailable recipe states and image f
         ->assertSee('data-customer-image-fallback', false)->assertSee('x-on:error="broken = true"', false);
 });
 
-test('quantity controls respect portions and the command limit and remove the last item', function (int $stock, int $expected) {
-    $product = Product::factory()->withRecipe($stock)->create(['price' => 15000]);
+test('quantity controls respect portions and the command limit and remove the last item', function (int $stock, int $expected, string $limitNotice) {
+    $product = Product::factory()->withRecipe($stock)->create(['name' => 'Tahu Crispy', 'price' => 15000]);
     $page = Livewire::test('pages::customer.order')->set('quantities', [$product->id => $expected - 1]);
-    $page->call('increment', $product->id)->call('increment', $product->id)
+    $page->call('increment', $product->id)
         ->assertSet('quantities', [$product->id => $expected])
+        ->assertSet('message', '')
+        ->assertSee($limitNotice)
+        ->call('increment', $product->id)
+        ->assertSet('quantities', [$product->id => $expected])
+        ->assertSet('message', __('orders.messages.product_limit_reached', ['name' => 'Tahu Crispy', 'limit' => $expected]))
         ->assertViewHas('cartQuantity', $expected)
         ->assertViewHas('cartTotal', $expected * 1500000);
     $page->set('quantities', [$product->id => 1])->call('decrement', $product->id)
-        ->assertSet('quantities', [])->assertViewHas('cartBlocked', true);
-})->with([[3, 3], [150, 100]]);
+        ->assertSet('quantities', [])->assertSet('message', '')->assertViewHas('cartBlocked', true);
+})->with([
+    [3, 3, 'Maksimal 3 porsi tersedia.'],
+    [150, 100, 'Maksimal 100 porsi per pesanan.'],
+]);
+
+test('customer menu shows low stock badge only when portions are five or fewer and warns when stock runs out', function () {
+    $low = Product::factory()->withRecipe(5)->create(['name' => 'Stok Menipis']);
+    $plenty = Product::factory()->withRecipe(6)->create(['name' => 'Stok Aman']);
+
+    $page = Livewire::test('pages::customer.order')
+        ->assertSee('Stok Menipis')
+        ->assertSee('Tersisa 5')
+        ->assertSee('Stok Aman')
+        ->assertDontSee('Tersisa 6')
+        ->assertDontSee('Tersedia:');
+
+    $plenty->recipes()->firstOrFail()->inventoryItem->update(['current_stock' => 0]);
+
+    $page->call('increment', $plenty->id)
+        ->assertSet('quantities', [])
+        ->assertSet('message', __('orders.errors.product_unavailable'));
+});
 
 test('checkout rejects malformed quantities before any integer conversion', function (mixed $quantity) {
     $product = Product::factory()->withRecipe(200)->create();

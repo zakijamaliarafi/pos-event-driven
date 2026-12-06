@@ -29,6 +29,9 @@ return [
         'rejected' => 'Pesanan ditolak. Stok yang dicadangkan akan segera dikembalikan.',
         'preparation_started' => 'Penyiapan pesanan dimulai.',
         'marked_ready' => 'Pesanan ditandai siap disajikan.',
+        'max_order_quantity_reached' => 'Maksimal 100 porsi per pesanan.',
+        'max_available_quantity_reached' => 'Maksimal :limit porsi tersedia.',
+        'product_limit_reached' => 'Jumlah :name sudah mencapai batas maksimal (:limit).',
     ],
     'errors' => [
         'submission_key_invalid' => 'Sesi pengiriman tidak valid. Muat ulang halaman sebelum mengirim pesanan.',

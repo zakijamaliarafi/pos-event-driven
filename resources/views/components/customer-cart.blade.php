@@ -34,6 +34,9 @@
                             <p class="break-words text-sm font-semibold text-pos-link">{{ config('pos.currency') }} {{ number_format($row['subtotal'] / 100, 0) }}</p>
                             <flux:button variant="ghost" size="sm" wire:click="remove(@js($row['key']))" wire:loading.attr="disabled" wire:target="submit,checkSubmission,viewPreviousSubmission,startNewSubmission" class="min-h-11 text-pos-danger!" aria-label="Hapus {{ $row['name'] }} dari keranjang">Hapus</flux:button>
                         </div>
+                        @if(! $row['invalid'] && $row['product'] && $row['quantity'] > 0)
+                            <x-customer-quantity-limit :quantity="$row['quantity']" :limit="$row['limit']" class="mt-2" />
+                        @endif
                     </div>
                 @empty
                     <p class="rounded-xl bg-pos-soft p-4 text-sm leading-relaxed text-pos-muted">Keranjang masih kosong. Tambahkan menu favorit Anda.</p>

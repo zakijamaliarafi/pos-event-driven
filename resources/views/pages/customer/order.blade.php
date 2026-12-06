@@ -19,6 +19,7 @@ new class extends Component {
     use RecoversOrderSubmissions;
 
     private const TERMINAL_STATUSES = ['completed', 'rejected', 'cancelled'];
+    private const LOW_STOCK_THRESHOLD = 5;
 
     #[Locked]
     public string $deviceId = '';
@@ -67,10 +68,21 @@ new class extends Component {
         $quantity = $this->validQuantity($this->quantities[$productId] ?? 0);
         $limit = $product ? min(100, $availability->availableQuantity($product)) : 0;
 
-        if ($quantity !== null && $quantity < $limit) {
-            $this->quantities[$productId] = $quantity + 1;
-            $this->resetValidation('cart');
+        if ($quantity === null) {
+            return;
         }
+
+        if ($quantity < $limit) {
+            $this->quantities[$productId] = $quantity + 1;
+            $this->message = '';
+            $this->resetValidation('cart');
+
+            return;
+        }
+
+        $this->message = $limit === 0
+            ? __('orders.errors.product_unavailable')
+            : __('orders.messages.product_limit_reached', ['name' => $product->name, 'limit' => $limit]);
     }
 
     public function decrement(int $productId): void
@@ -81,12 +93,14 @@ new class extends Component {
         } else {
             unset($this->quantities[$productId]);
         }
+        $this->message = '';
         $this->resetValidation('cart');
     }
 
     public function remove(string $key): void
     {
         unset($this->quantities[$key]);
+        $this->message = '';
         $this->resetValidation();
     }
 
@@ -240,6 +254,7 @@ new class extends Component {
             'products' => $products,
             'categories' => $categories,
             'availableQuantities' => $availableQuantities,
+            'lowStockThreshold' => self::LOW_STOCK_THRESHOLD,
             'hasAvailableProducts' => $available->isNotEmpty(),
             'cartRows' => $cartRows,
             'cartQuantity' => $cartRows->sum('quantity'),
@@ -295,10 +310,13 @@ new class extends Component {
                             <div class="flex flex-1 flex-col gap-2 p-3 sm:p-4">
                                 <h2 class="break-words font-semibold leading-snug">{{ $product->name }}</h2>
                                 <p class="break-words text-base font-bold text-pos-link">{{ config('pos.currency') }} {{ number_format($product->active_price, 0) }}</p>
-                                <p class="text-xs text-pos-muted">Tersedia: {{ $availableQuantities[$product->id] }}</p>
-                                <div class="mt-auto pt-2">
+                                @if($availableQuantities[$product->id] <= $lowStockThreshold)
+                                    <p class="inline-flex w-fit items-center rounded-full border border-pos-danger-border bg-pos-danger-soft px-2.5 py-0.5 text-xs font-semibold text-pos-danger" data-test="low-stock-badge">Tersisa {{ $availableQuantities[$product->id] }}</p>
+                                @endif
+                                <div class="mt-auto space-y-1.5 pt-2">
                                     @if($quantity > 0)
                                         <x-customer-quantity :product-id="$product->id" :name="$product->name" :quantity="$quantity" :limit="min(100, $availableQuantities[$product->id])" />
+                                        <x-customer-quantity-limit :quantity="$quantity" :limit="min(100, $availableQuantities[$product->id])" class="text-center" />
                                     @else
                                         <flux:button wire:click="increment({{ $product->id }})" wire:loading.attr="disabled" wire:target="checkSubmission,viewPreviousSubmission,startNewSubmission,submit,increment({{ $product->id }})" class="min-h-11 w-full" aria-label="Tambah {{ $product->name }} ke keranjang">Tambah</flux:button>
                                     @endif
