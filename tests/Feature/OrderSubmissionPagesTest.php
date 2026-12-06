@@ -103,7 +103,7 @@ test('delivery checking bypasses invalid fields and unavailable selections and n
     $page->set('customerName', '')->set('tableNumber', '')->set('quantities', [$product->id => 'invalid'])
         ->call('checkSubmission')->assertSet('recoveryOrderId', $order->id)->assertSee($order->order_number)
         ->assertSet('customerName', '')->assertSet('quantities', [$product->id => 'invalid'])
-        ->assertSee('Periksa pengiriman')->assertViewHas('cartBlocked', true);
+        ->assertDontSee('Periksa pengiriman')->assertViewHas('cartBlocked', true);
     expect(Order::count())->toBe(1);
 })->with(['customer']);
 

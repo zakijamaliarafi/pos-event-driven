@@ -79,9 +79,5 @@
             <span wire:loading.remove wire:target="submit">Kirim pesanan</span>
             <span wire:loading wire:target="submit">Mengirim pesanan…</span>
         </flux:button>
-        <flux:button type="button" wire:click="checkSubmission" wire:loading.attr="disabled" wire:target="submit,checkSubmission,viewPreviousSubmission,startNewSubmission" class="min-h-11 w-full">
-            <span wire:loading.remove wire:target="checkSubmission">Periksa pengiriman</span>
-            <span wire:loading wire:target="checkSubmission">Memeriksa pengiriman…</span>
-        </flux:button>
     </div>
 </form>
