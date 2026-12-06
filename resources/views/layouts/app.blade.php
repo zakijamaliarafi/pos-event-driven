@@ -12,7 +12,7 @@
         @vite(['resources/css/app.css', 'resources/js/app.js'])
         @fluxAppearance
 
-        @if (auth()->check() && request()->routeIs('cashier.payments', 'kitchen.view', 'waiter.view', 'dashboard.revenue'))
+        @if (auth()->user()?->hasAnyRole(['cashier', 'manager', 'kitchen', 'waiter']) && request()->routeIs('cashier.payments', 'kitchen.view', 'waiter.view', 'dashboard.revenue', 'menu.*', 'profile.edit', 'security.edit', 'appearance.edit'))
             @vite('resources/js/realtime.js')
         @endif
 

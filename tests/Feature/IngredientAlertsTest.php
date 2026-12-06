@@ -82,3 +82,30 @@ test('rolled back ingredient changes leave neither an episode nor an event', fun
     }))->toThrow(RuntimeException::class, 'Rollback');
     expect(DB::table('inventory_items')->count())->toBe(0)->and(DB::table('domain_outbox')->count())->toBe(0);
 });
+
+test('notification bell refreshes unread manager alerts on inventory and order broadcast events', function () {
+    Role::findOrCreate('manager', 'web');
+    $manager = User::factory()->create();
+    $manager->assignRole('manager');
+    $this->actingAs($manager);
+
+    $bell = Livewire::test(NotificationBell::class)
+        ->assertViewHas('unreadCount', 0)
+        ->assertDontSee('data-test="notifications-count"', false);
+
+    app(ManageCatalog::class)->saveIngredient(null, [
+        'name' => 'Kecap',
+        'unit' => 'ml',
+        'current_stock' => '1.00',
+        'low_stock_threshold' => '2.00',
+    ]);
+    drainIngredientAlerts();
+
+    $bell->dispatch('inventory-changed')
+        ->assertViewHas('unreadCount', 1)
+        ->assertSee('Kecap')
+        ->assertSee('data-test="notifications-count"', false);
+
+    $bell->dispatch('order-view-changed')
+        ->assertViewHas('unreadCount', 1);
+});

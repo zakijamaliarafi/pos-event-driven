@@ -386,3 +386,41 @@ test('POS pages have no page refresh buttons', function (?string $role, string $
     ['manager', 'menu.recipes'],
     ['manager', 'menu.discount'],
 ]);
+
+test('all manager routes load realtime notification scripts and manager inventory marker', function (string $route) {
+    Role::findOrCreate('manager', 'web');
+    $user = User::factory()->create();
+    $user->assignRole('manager');
+
+    $content = $this->actingAs($user)
+        ->withSession(['auth.password_confirmed_at' => time()])
+        ->get(route($route))
+        ->assertSuccessful()
+        ->assertSee('data-manager-inventory', false)
+        ->assertSee('data-test="notifications-toggle"', false)
+        ->getContent();
+
+    expect($content)->toMatch('/<script[^>]+src="[^"]*realtime[^"]*"/');
+})->with([
+    'dashboard.revenue',
+    'menu.ingredient',
+    'menu.recipes',
+    'menu.category',
+    'menu.menu',
+    'menu.discount',
+    'profile.edit',
+    'security.edit',
+    'appearance.edit',
+]);
+
+test('non-staff users do not load staff realtime scripts on shared settings routes', function () {
+    $user = User::factory()->create();
+
+    $content = $this->actingAs($user)
+        ->get(route('profile.edit'))
+        ->assertSuccessful()
+        ->assertDontSee('data-manager-inventory', false)
+        ->getContent();
+
+    expect($content)->not->toMatch('/<script[^>]+src="[^"]*realtime[^"]*"/');
+});
