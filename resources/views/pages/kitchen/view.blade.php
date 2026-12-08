@@ -58,25 +58,67 @@ new class extends Component {
         abort_unless(auth()->user()?->hasRole('kitchen'), 403);
 
         $activeStatuses = ['pending', 'preparing', 'ready'];
-        $items = ['items.product' => fn ($query) => $query->withTrashed()];
-        $active = Order::query()->with($items)
+        $items = [
+            'items' => fn ($query) => $query->select(['id', 'order_id', 'product_id', 'quantity', 'notes']),
+            'items.product' => fn ($query) => $query->withTrashed()->select(['id', 'name', 'deleted_at']),
+        ];
+        $orderColumns = ['orders.id', 'orders.order_number', 'orders.status', 'orders.order_type', 'orders.table_number', 'orders.customer_name', 'orders.created_at', 'orders.updated_at'];
+
+        $active = Order::query()
+            ->select($orderColumns)
+            ->with($items)
             ->whereIn('id', DB::table('order_read_models')->select('order_id')->whereIn('status', $activeStatuses))
             ->whereIn('status', $activeStatuses)
-            ->orderBy('created_at')->orderBy('id')->get();
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->get();
 
-        $serviceEvents = DB::table('domain_outbox')
-            ->select('aggregate_id')->selectRaw('MIN(occurred_at) AS served_at')
-            ->where('aggregate_type', (new Order)->getMorphClass())
-            ->whereIn('event_name', ['OrderServed', 'OrderCompleted'])
-            ->groupBy('aggregate_id');
-
-        $served = Order::query()->select('orders.*', 'service_events.served_at')->with($items)
-            ->leftJoinSub($serviceEvents, 'service_events', 'service_events.aggregate_id', '=', 'orders.id')
+        $servedCandidates = Order::query()
+            ->select($orderColumns)
+            ->with($items)
             ->whereIn('orders.id', DB::table('order_read_models')->select('order_id')->whereIn('status', ['awaiting_payment', 'completed']))
             ->whereIn('orders.status', ['awaiting_payment', 'completed'])
-            ->orderByRaw('service_events.served_at IS NULL')
-            ->orderByDesc('service_events.served_at')->orderByDesc('orders.created_at')->orderByDesc('orders.id')
-            ->limit(30)->get();
+            ->orderByDesc('orders.updated_at')
+            ->orderByDesc('orders.created_at')
+            ->orderByDesc('orders.id')
+            ->limit(30)
+            ->get();
+
+        $servedAtByOrder = $servedCandidates->isEmpty()
+            ? collect()
+            : DB::table('domain_outbox')
+                ->select('aggregate_id')
+                ->selectRaw('MIN(occurred_at) AS served_at')
+                ->where('aggregate_type', (new Order)->getMorphClass())
+                ->whereIn('aggregate_id', $servedCandidates->modelKeys())
+                ->whereIn('event_name', ['OrderServed', 'OrderCompleted'])
+                ->groupBy('aggregate_id')
+                ->pluck('served_at', 'aggregate_id');
+
+        $served = $servedCandidates
+            ->each(fn (Order $order) => $order->setAttribute('served_at', $servedAtByOrder->get($order->id)))
+            ->sort(function (Order $a, Order $b): int {
+                $aNull = $a->served_at === null ? 1 : 0;
+                $bNull = $b->served_at === null ? 1 : 0;
+
+                if ($aNull !== $bNull) {
+                    return $aNull <=> $bNull;
+                }
+
+                if ($a->served_at !== $b->served_at) {
+                    return strcmp((string) $b->served_at, (string) $a->served_at);
+                }
+
+                $aCreated = $a->created_at?->getTimestamp() ?? 0;
+                $bCreated = $b->created_at?->getTimestamp() ?? 0;
+
+                if ($aCreated !== $bCreated) {
+                    return $bCreated <=> $aCreated;
+                }
+
+                return $b->id <=> $a->id;
+            })
+            ->values();
 
         return [
             'activeCount' => $active->count(),

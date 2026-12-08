@@ -48,7 +48,13 @@
                 @php($done = $index < $currentStep || $order->status === 'completed')
                 <li class="flex items-center gap-3 text-sm {{ $index <= $currentStep ? 'text-pos-ink' : 'text-pos-muted' }}" @if($index === $currentStep && ! $done) aria-current="step" @endif>
                     <span class="flex size-7 shrink-0 items-center justify-center rounded-full {{ $done ? 'bg-pos-action text-pos-action-foreground' : ($index === $currentStep ? 'border-2 border-pos-action text-pos-link' : 'bg-pos-soft text-pos-muted') }}" aria-hidden="true">
-                        @if($done)<flux:icon.check class="size-4" />@else<span class="text-xs">{{ $index + 1 }}</span>@endif
+                        @if($done)
+                            <svg class="size-4 shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5" />
+                            </svg>
+                        @else
+                            <span class="text-xs">{{ $index + 1 }}</span>
+                        @endif
                     </span>
                     <span class="{{ $index === $currentStep ? 'font-semibold' : '' }}">{{ $step }}<span class="sr-only">{{ $done ? ', selesai' : ($index === $currentStep ? ', tahap saat ini' : ', belum dimulai') }}</span></span>
                 </li>
@@ -57,18 +63,18 @@
     @endif
     @if(in_array($order->status, ['awaiting_inventory', 'awaiting_verification'], true))
         <div x-data="{ confirmingCancel: false }" class="mt-4">
-            <flux:button x-show="!confirmingCancel" type="button" x-on:click="confirmingCancel = true" wire:loading.attr="disabled" wire:target="cancel({{ $order->id }})" class="min-h-11 text-pos-danger!">
+            <button x-show="!confirmingCancel" type="button" x-on:click="confirmingCancel = true" wire:loading.attr="disabled" wire:target="cancel({{ $order->id }})" class="inline-flex h-10 min-h-11 items-center justify-center rounded-lg border border-pos-danger-border bg-pos-surface px-4 text-sm font-medium text-pos-danger shadow-xs transition hover:bg-pos-danger-soft disabled:pointer-events-none disabled:opacity-75">
                 <span wire:loading.remove wire:target="cancel({{ $order->id }})">Batalkan pesanan</span>
                 <span wire:loading wire:target="cancel({{ $order->id }})">Membatalkan…</span>
-            </flux:button>
+            </button>
             <div x-cloak x-show="confirmingCancel" class="space-y-3 rounded-xl border border-pos-danger-border bg-pos-danger-soft p-3.5 text-sm">
                 <p class="font-medium text-pos-danger">Batalkan pesanan ini sebelum diverifikasi pramusaji?</p>
                 <div class="flex flex-wrap gap-2">
-                    <flux:button type="button" x-on:click="confirmingCancel = false" wire:loading.attr="disabled" wire:target="cancel({{ $order->id }})" class="min-h-11">Kembali</flux:button>
-                    <flux:button type="button" variant="danger" wire:click="cancel({{ $order->id }})" x-on:click="confirmingCancel = false" wire:loading.attr="disabled" wire:target="cancel({{ $order->id }})" class="min-h-11">
+                    <button type="button" x-on:click="confirmingCancel = false" wire:loading.attr="disabled" wire:target="cancel({{ $order->id }})" class="inline-flex h-10 min-h-11 items-center justify-center rounded-lg border border-pos-border bg-pos-surface px-4 text-sm font-medium text-pos-ink shadow-xs transition hover:bg-pos-soft disabled:pointer-events-none disabled:opacity-75">Kembali</button>
+                    <button type="button" wire:click="cancel({{ $order->id }})" x-on:click="confirmingCancel = false" wire:loading.attr="disabled" wire:target="cancel({{ $order->id }})" class="inline-flex h-10 min-h-11 items-center justify-center rounded-lg bg-pos-danger px-4 text-sm font-medium text-white shadow-xs transition hover:opacity-90 disabled:pointer-events-none disabled:opacity-75">
                         <span wire:loading.remove wire:target="cancel({{ $order->id }})">Ya, batalkan</span>
                         <span wire:loading wire:target="cancel({{ $order->id }})">Membatalkan…</span>
-                    </flux:button>
+                    </button>
                 </div>
             </div>
         </div>

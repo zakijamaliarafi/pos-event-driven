@@ -27,10 +27,10 @@
     </ul>
     @if($error)<p role="alert" class="mb-3 rounded-lg border border-pos-danger-border bg-pos-danger-soft p-3 text-sm text-pos-danger">{{ $error }}</p>@endif
     @if(in_array($lane, ['pending', 'preparing'], true))
-        <flux:button wire:key="kitchen-action-{{ $lane }}-{{ $order->id }}" wire:click="{{ $action }}({{ $order->id }})" wire:loading.attr="disabled" wire:target="{{ $action }}({{ $order->id }})" data-kitchen-action data-kitchen-destination="{{ $lane === 'pending' ? 'preparing' : 'ready' }}" variant="primary" class="kitchen-action min-h-12 w-full whitespace-normal" aria-label="{{ $lane === 'pending' ? 'Mulai siapkan' : 'Tandai siap' }} {{ $order->order_number }}">
+        <button type="button" wire:key="kitchen-action-{{ $lane }}-{{ $order->id }}" wire:click="{{ $action }}({{ $order->id }})" wire:loading.attr="disabled" wire:target="{{ $action }}({{ $order->id }})" data-kitchen-action data-kitchen-destination="{{ $lane === 'pending' ? 'preparing' : 'ready' }}" class="kitchen-action inline-flex min-h-12 w-full items-center justify-center gap-2 whitespace-normal rounded-lg px-4 py-3 text-sm font-medium shadow-xs transition disabled:pointer-events-none" aria-label="{{ $lane === 'pending' ? 'Mulai siapkan' : 'Tandai siap' }} {{ $order->order_number }}">
             <span wire:loading.remove wire:target="{{ $action }}({{ $order->id }})">{{ $lane === 'pending' ? 'Mulai siapkan' : 'Tandai siap' }}</span>
             <span wire:loading wire:target="{{ $action }}({{ $order->id }})">Menyimpan…</span>
-        </flux:button>
+        </button>
     @elseif($lane === 'ready')
         <p class="kitchen-readonly rounded-lg px-3 py-3 text-center text-sm font-semibold">Menunggu pramusaji</p>
     @else

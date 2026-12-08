@@ -27,7 +27,7 @@ final class ManageCatalog
     {
         $name = Validator::make(['name' => $name], ['name' => 'required|string|max:255'])->validate()['name'];
 
-        return DB::transaction(function () use ($id, $name): Category {
+        return tap(DB::transaction(function () use ($id, $name): Category {
             $category = $id ? Category::query()->lockForUpdate()->findOrFail($id) : new Category;
             $slug = Str::slug($name);
             $deletedCategory = Category::onlyTrashed()->where('slug', $slug)->lockForUpdate()->first();
@@ -63,7 +63,7 @@ final class ManageCatalog
             $this->events->record($category, $id ? 'CategoryUpdated' : 'CategoryCreated', ['category_id' => $category->id, 'name' => $category->name]);
 
             return $category;
-        });
+        }), static fn () => CustomerCatalog::invalidate());
     }
 
     public function deleteCategory(int $id): void
@@ -78,6 +78,8 @@ final class ManageCatalog
             $this->events->record($category, 'CategoryDeleted', ['category_id' => $id]);
             $category->delete();
         });
+
+        CustomerCatalog::invalidate();
     }
 
     /** @param array<string, mixed> $input */
@@ -90,7 +92,7 @@ final class ManageCatalog
             'image_url' => 'nullable|string|max:255',
         ])->validate();
 
-        return DB::transaction(function () use ($id, $data): Product {
+        return tap(DB::transaction(function () use ($id, $data): Product {
             $product = $id ? Product::query()->lockForUpdate()->findOrFail($id) : new Product;
             $product->fill($data);
 
@@ -99,7 +101,7 @@ final class ManageCatalog
             $this->events->record($product, $id ? 'ProductUpdated' : 'ProductCreated', ['product_id' => $product->id, 'name' => $product->name]);
 
             return $product;
-        });
+        }), static fn () => CustomerCatalog::invalidate());
     }
 
     public function deleteProduct(int $id): void
@@ -109,6 +111,8 @@ final class ManageCatalog
             $this->events->record($product, 'ProductDeleted', ['product_id' => $id]);
             $product->delete();
         });
+
+        CustomerCatalog::invalidate();
     }
 
     /** @param array<string, mixed> $input */
@@ -155,6 +159,8 @@ final class ManageCatalog
             $ingredient->delete();
             $this->reconcile->handle($ingredient);
         });
+
+        CustomerCatalog::invalidate();
     }
 
     public function saveRecipe(int $productId, int $ingredientId, float $quantity): void
@@ -172,6 +178,8 @@ final class ManageCatalog
             );
             $this->events->record($product, 'RecipeUpdated', ['product_id' => $productId, 'ingredient_id' => $ingredientId, 'quantity' => $quantity]);
         });
+
+        CustomerCatalog::invalidate();
     }
 
     /** @param array<int, array{inventory_item_id: int, quantity_required: string}> $components */
@@ -232,6 +240,8 @@ final class ManageCatalog
             }
             $this->events->record($product, 'RecipeReplaced', ['product_id' => $productId, 'components' => $normalized]);
         });
+
+        CustomerCatalog::invalidate();
     }
 
     public function deleteRecipe(int $productId, int $ingredientId): void
@@ -241,6 +251,8 @@ final class ManageCatalog
             Recipe::where('product_id', $productId)->where('inventory_item_id', $ingredientId)->delete();
             $this->events->record($product, 'RecipeRemoved', ['product_id' => $productId, 'ingredient_id' => $ingredientId]);
         });
+
+        CustomerCatalog::invalidate();
     }
 
     /** @param array<string, mixed> $input @param array<int, int> $productIds */
@@ -249,7 +261,7 @@ final class ManageCatalog
         $data = $this->validateDiscount($input, $productIds);
         $productIds = array_map('intval', $productIds);
 
-        return DB::transaction(function () use ($id, $data, $productIds): Discount {
+        return tap(DB::transaction(function () use ($id, $data, $productIds): Discount {
             $discount = $id ? Discount::query()->lockForUpdate()->findOrFail($id) : new Discount;
             $this->lockDiscountProducts($productIds);
             $discount->fill($data);
@@ -258,7 +270,7 @@ final class ManageCatalog
             $this->events->record($discount, $id ? 'DiscountUpdated' : 'DiscountCreated', ['discount_id' => $discount->id, 'product_ids' => $productIds]);
 
             return $discount;
-        });
+        }), static fn () => CustomerCatalog::invalidate());
     }
 
     public function deleteDiscount(int $id): void
@@ -268,6 +280,8 @@ final class ManageCatalog
             $this->events->record($discount, 'DiscountDeleted', ['discount_id' => $id]);
             $discount->delete();
         });
+
+        CustomerCatalog::invalidate();
     }
 
     public function toggleDiscount(int $id): void
@@ -287,6 +301,8 @@ final class ManageCatalog
             $discount->is_active = ! $discount->is_active;
             $this->events->record($discount, 'DiscountToggled', ['discount_id' => $id, 'is_active' => $discount->is_active]);
         });
+
+        CustomerCatalog::invalidate();
     }
 
     /**

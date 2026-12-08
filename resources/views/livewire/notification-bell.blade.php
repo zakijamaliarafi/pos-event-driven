@@ -12,7 +12,7 @@
                     <strong class="block text-pos-link">{{ $alert->data['title'] }}</strong>
                     <p>{{ $alert->data['message'] }}</p>
                     @if(isset($alert->data['url']))<a href="{{ $alert->data['url'] }}" class="block min-h-11 py-3 text-pos-link">Kelola bahan</a>@endif
-                    <flux:button wire:click="markRead('{{ $alert->id }}')" wire:loading.attr="disabled" class="min-h-11">Tandai dibaca</flux:button>
+                    <button type="button" wire:click="markRead('{{ $alert->id }}')" wire:loading.attr="disabled" class="inline-flex h-10 min-h-11 items-center justify-center rounded-lg border border-pos-border bg-pos-surface px-4 text-sm font-medium text-pos-ink shadow-xs transition hover:bg-pos-soft disabled:pointer-events-none disabled:opacity-75">Tandai dibaca</button>
                 </div>
             @empty
                 <p class="text-xs text-pos-muted">Belum ada notifikasi baru.</p>

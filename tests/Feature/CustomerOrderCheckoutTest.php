@@ -1,11 +1,13 @@
 <?php
 
+use App\Domain\Catalog\ManageCatalog;
 use App\Domain\Orders\SubmitOrder;
 use App\Models\Category;
 use App\Models\Order;
 use App\Models\Product;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
@@ -84,7 +86,7 @@ test('customer menu combines category and name filters without changing the cart
         ->call('increment', $coffee->id)
         ->set('search', 'SUSU')
         ->set('categoryId', (string) $drinks->id)
-        ->assertViewHas('products', fn ($rows) => $rows->modelKeys() === [$coffee->id])
+        ->assertViewHas('products', fn ($rows) => $rows->pluck('id')->all() === [$coffee->id])
         ->assertSet('quantities', [$coffee->id => 1])
         ->set('search', 'Tidak ada')
         ->assertSee('Menu tidak ditemukan')
@@ -166,7 +168,7 @@ test('checkout preserves unavailable selections for correction', function (strin
     if ($change === 'deleted') {
         $product->delete();
     } elseif ($change === 'recipe') {
-        $product->recipes()->delete();
+        app(ManageCatalog::class)->replaceRecipe($product->id, [], (int) $product->fresh()->version);
     } else {
         $product->recipes()->firstOrFail()->inventoryItem->update(['current_stock' => 0]);
     }
@@ -340,4 +342,50 @@ test('realtime updates preserve open customer dialogs and checkout drafts withou
         ->assertSet('tableNumber', '4')->assertSet('customerName', 'Customer')->assertSet('customerPhone', '081234')
         ->assertSet('showCart', true)->assertSet('showTracking', true)
         ->assertDontSee('wire:click="refreshOrders"', false);
+});
+
+test('customer menu renders via client x-for template without server product article loops and caches catalog metadata', function () {
+    $category = Category::factory()->create(['name' => 'Utama']);
+    $products = collect();
+    for ($index = 1; $index <= 26; $index++) {
+        $products->push(Product::factory()->withRecipe(10)->create([
+            'name' => sprintf('Menu %02d', $index),
+            'category_id' => $category->id,
+            'price' => 12000,
+        ]));
+    }
+
+    $firstResponse = $this->get(route('customer.order'))->assertSuccessful();
+    $html = $firstResponse->getContent();
+
+    expect($html)
+        ->toContain('x-for="product in visibleProducts"')
+        ->toContain('data-test="customer-load-more"')
+        ->toContain('Tampilkan lebih banyak')
+        ->not->toContain('wire:key="customer-product-');
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    try {
+        $page = Livewire::test('pages::customer.order')
+            ->assertViewHas('catalogClientMap', fn (array $map): bool => count($map) === 26);
+        $warmQueries = array_column(DB::getQueryLog(), 'query');
+    } finally {
+        DB::disableQueryLog();
+    }
+
+    expect(collect($warmQueries)->contains(fn (string $sql): bool => str_contains($sql, 'from `products`') || str_contains($sql, 'from `recipes`')))->toBeFalse()
+        ->and(collect($warmQueries)->contains(fn (string $sql): bool => str_contains($sql, 'from `inventory_items`')))->toBeTrue();
+
+    $target = $products->first();
+    app(ManageCatalog::class)->saveProduct($target->id, [
+        'name' => 'Menu 01 Spesial',
+        'category_id' => $category->id,
+        'price' => 18500,
+        'image_url' => null,
+    ]);
+
+    $page->call('refreshOrders')
+        ->assertViewHas('catalogClientMap', fn (array $map): bool => $map[(string) $target->id]['name'] === 'Menu 01 Spesial'
+            && $map[(string) $target->id]['price'] === 1850000);
 });

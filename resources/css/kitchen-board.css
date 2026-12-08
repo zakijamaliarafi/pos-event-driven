@@ -20,12 +20,12 @@
 [data-kitchen-lane='served'] { --pos-kitchen-stage: var(--pos-kitchen-served); }
 
 [data-kitchen-board] .kitchen-lane-header,
-[data-kitchen-board] .kitchen-action[data-flux-button] {
+[data-kitchen-board] .kitchen-action {
     background: var(--pos-kitchen-stage);
     color: var(--pos-kitchen-stage-foreground);
 }
 
-[data-kitchen-board] .kitchen-action[data-flux-button] {
+[data-kitchen-board] .kitchen-action {
     min-height: 48px;
     height: auto;
     padding-block: 12px;

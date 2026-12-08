@@ -10,6 +10,11 @@ function registerCustomerAlpine() {
     window.Alpine.data('customerOrderApp', () => ({
         ready: false,
         catalog: {},
+        orderedProducts: [],
+        hasAvailableProducts: false,
+        lowStockThreshold: 5,
+        pageSize: 24,
+        visibleLimit: 24,
         currency: 'Rp',
         linkedTable: null,
         clientMessage: '',
@@ -52,8 +57,33 @@ function registerCustomerAlpine() {
 
             try {
                 const payload = JSON.parse(el.textContent || '{}');
-                this.catalog = payload.catalog || {};
-                this.currency = payload.currency || 'Rp';
+                const rawCatalog = payload.catalog || {};
+                const currency = payload.currency || 'Rp';
+                const catalog = {};
+                const availableList = [];
+
+                for (const [key, item] of Object.entries(rawCatalog)) {
+                    const enriched = {
+                        ...item,
+                        categoryId: String(item.categoryId ?? ''),
+                        lowerName: String(item.name || '').toLowerCase(),
+                        priceText: `${currency} ${this.formatMoney((item.price || 0) / 100)}`,
+                        lowStockText: item.lowStockText || null,
+                        imageUrl: item.imageUrl || null,
+                    };
+                    catalog[key] = enriched;
+                    if (enriched.available) {
+                        availableList.push(enriched);
+                    }
+                }
+
+                availableList.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+
+                this.catalog = catalog;
+                this.orderedProducts = availableList;
+                this.hasAvailableProducts = Boolean(payload.hasAvailableProducts ?? availableList.length > 0);
+                this.lowStockThreshold = payload.lowStockThreshold ?? 5;
+                this.currency = currency;
                 this.linkedTable = payload.linkedTable ?? null;
                 if (payload.messages) {
                     this.messages = { ...this.messages, ...payload.messages };
@@ -170,11 +200,21 @@ function registerCustomerAlpine() {
 
         setCategory(categoryId) {
             this.$wire.categoryId = String(categoryId);
+            this.visibleLimit = this.pageSize;
         },
 
         resetFilters() {
             this.$wire.search = '';
             this.$wire.categoryId = '';
+            this.visibleLimit = this.pageSize;
+        },
+
+        handleSearchInput() {
+            this.visibleLimit = this.pageSize;
+        },
+
+        showMoreProducts() {
+            this.visibleLimit += this.pageSize;
         },
 
         matchesProduct(categoryId, lowerName) {
@@ -187,13 +227,37 @@ function registerCustomerAlpine() {
             return needle === '' || lowerName.includes(needle);
         },
 
-        get visibleProductCount() {
-            const items = Object.values(this.catalog);
-            if (items.length === 0) {
-                return 0;
+        get filteredProducts() {
+            if (this.orderedProducts.length === 0) {
+                return [];
             }
 
-            return items.filter((item) => item.available && this.matchesProduct(item.categoryId, String(item.name || '').toLowerCase())).length;
+            const activeCategory = String(this.$wire.categoryId ?? '');
+            const needle = String(this.$wire.search ?? '').trim().toLowerCase();
+
+            if (activeCategory === '' && needle === '') {
+                return this.orderedProducts;
+            }
+
+            return this.orderedProducts.filter((item) => {
+                if (activeCategory !== '' && activeCategory !== item.categoryId) {
+                    return false;
+                }
+
+                return needle === '' || item.lowerName.includes(needle);
+            });
+        },
+
+        get visibleProducts() {
+            return this.filteredProducts.slice(0, this.visibleLimit);
+        },
+
+        get visibleProductCount() {
+            return this.filteredProducts.length;
+        },
+
+        get remainingProductCount() {
+            return Math.max(0, this.filteredProducts.length - this.visibleLimit);
         },
 
         formatMoney(amount) {

@@ -31,13 +31,13 @@
     <p class="mt-2 text-xs leading-relaxed text-pos-muted sm:text-sm">{{ $lane === 'awaiting_verification' ? 'Verifikasi memulai pemrosesan sebelum pesanan masuk dapur.' : 'Belum dibayar · kasir mencatat tunai setelah disajikan.' }}</p>
         <div class="mt-4 space-y-3">
             @php($action = $lane === 'ready' ? 'serve' : 'verify')
-            <flux:button type="button" wire:click="openConfirmation({{ $order->id }}, '{{ $action }}')" wire:loading.attr="disabled" wire:target="openConfirmation,verify,reject,serve" data-waiter-open="{{ $action }}-{{ $order->id }}" data-waiter-lane="{{ $lane }}" variant="primary" class="min-h-12 w-full whitespace-normal text-xs! sm:text-sm!" aria-label="{{ $lane === 'ready' ? 'Tandai sudah disajikan' : 'Verifikasi' }} {{ $order->order_number }}">
+            <button type="button" wire:click="openConfirmation({{ $order->id }}, '{{ $action }}')" wire:loading.attr="disabled" wire:target="openConfirmation,verify,reject,serve" data-waiter-open="{{ $action }}-{{ $order->id }}" data-waiter-lane="{{ $lane }}" class="inline-flex min-h-12 w-full items-center justify-center gap-2 whitespace-normal rounded-lg border border-black/10 bg-pos-action px-4 py-2 text-xs font-medium text-pos-action-foreground shadow-xs transition hover:bg-pos-action-hover disabled:pointer-events-none disabled:opacity-75 sm:text-sm dark:border-0" aria-label="{{ $lane === 'ready' ? 'Tandai sudah disajikan' : 'Verifikasi' }} {{ $order->order_number }}">
                 <span wire:loading.remove wire:target="openConfirmation({{ $order->id }}, '{{ $action }}')">{{ $lane === 'ready' ? 'Tandai sudah disajikan' : 'Verifikasi pesanan' }}</span>
                 <span wire:loading wire:target="openConfirmation({{ $order->id }}, '{{ $action }}')">Membuka konfirmasi…</span>
-            </flux:button>
+            </button>
             @if($lane === 'awaiting_verification')
                 <div class="border-t border-pos-border pt-3">
-                    <flux:button type="button" wire:click="openConfirmation({{ $order->id }}, 'reject')" wire:loading.attr="disabled" wire:target="openConfirmation,verify,reject,serve" data-waiter-open="reject-{{ $order->id }}" data-waiter-lane="{{ $lane }}" class="min-h-11 w-full whitespace-normal border-pos-danger-border! text-xs! text-pos-danger! sm:text-sm!" aria-label="Tolak {{ $order->order_number }}">Tolak pesanan</flux:button>
+                    <button type="button" wire:click="openConfirmation({{ $order->id }}, 'reject')" wire:loading.attr="disabled" wire:target="openConfirmation,verify,reject,serve" data-waiter-open="reject-{{ $order->id }}" data-waiter-lane="{{ $lane }}" class="inline-flex min-h-11 w-full items-center justify-center gap-2 whitespace-normal rounded-lg border border-pos-danger-border bg-pos-surface px-4 py-2 text-xs font-medium text-pos-danger shadow-xs transition hover:bg-pos-danger-soft disabled:pointer-events-none disabled:opacity-75 sm:text-sm" aria-label="Tolak {{ $order->order_number }}">Tolak pesanan</button>
                 </div>
             @endif
         </div>

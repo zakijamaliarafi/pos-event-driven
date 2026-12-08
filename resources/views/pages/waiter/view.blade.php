@@ -67,8 +67,23 @@ new class extends Component {
 
     private function orderDetails(): Builder
     {
-        return Order::query()->select('orders.*')
-            ->with(['items.product' => fn ($query) => $query->withTrashed()]);
+        return Order::query()
+            ->select([
+                'orders.id',
+                'orders.order_number',
+                'orders.device_id',
+                'orders.table_number',
+                'orders.status',
+                'orders.order_type',
+                'orders.total_amount',
+                'orders.customer_name',
+                'orders.created_at',
+                'orders.updated_at',
+            ])
+            ->with([
+                'items' => fn ($query) => $query->select(['id', 'order_id', 'product_id', 'quantity', 'notes']),
+                'items.product' => fn ($query) => $query->withTrashed()->select(['id', 'name', 'deleted_at']),
+            ]);
     }
 
     private function queueOrders(string $status): Builder
@@ -187,16 +202,24 @@ new class extends Component {
         $lanes = [];
         foreach (['ready' => 'Siap disajikan', 'awaiting_verification' => 'Menunggu verifikasi'] as $status => $title) {
             $query = $this->queueOrders($status);
-            $count = (clone $query)->count();
-            if ($search !== '') {
+            if ($search === '') {
+                $orders = $query->get();
+                $count = $orders->count();
+            } else {
+                $count = (clone $query)->count();
                 $pattern = '%'.addcslashes($search, '\\%_').'%';
-                $query->where(fn ($query) => $query->where('table_number', 'like', $pattern)
-                    ->orWhere('customer_name', 'like', $pattern)->orWhere('order_number', 'like', $pattern));
+                $orders = $query->where(fn ($query) => $query->where('table_number', 'like', $pattern)
+                    ->orWhere('customer_name', 'like', $pattern)->orWhere('order_number', 'like', $pattern))->get();
             }
-            $lanes[$status] = ['title' => $title, 'count' => $count, 'orders' => $query->get()];
+            $lanes[$status] = ['title' => $title, 'count' => $count, 'orders' => $orders];
         }
 
-        $confirmationOrder = $this->confirmationOrderId === null ? null : $this->orderDetails()->find($this->confirmationOrderId);
+        $confirmationOrder = null;
+        if ($this->confirmationOrderId !== null) {
+            $confirmationOrder = $lanes['ready']['orders']->firstWhere('id', $this->confirmationOrderId)
+                ?? $lanes['awaiting_verification']['orders']->firstWhere('id', $this->confirmationOrderId)
+                ?? $this->orderDetails()->find($this->confirmationOrderId);
+        }
 
         return [
             'lanes' => $lanes,

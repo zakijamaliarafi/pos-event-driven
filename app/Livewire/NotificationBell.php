@@ -26,7 +26,7 @@ class NotificationBell extends Component
     public function markRead(string $notificationId): void
     {
         abort_unless(Auth::check(), 403);
-        $notification = Auth::user()->notifications()->whereKey($notificationId)->first();
+        $notification = Auth::user()->notifications()->select(['id', 'read_at'])->whereKey($notificationId)->first();
         abort_unless($notification, 404);
         $notification->markAsRead();
     }
@@ -35,9 +35,18 @@ class NotificationBell extends Component
     {
         abort_unless(Auth::check(), 403);
 
+        $recent = Auth::user()
+            ->unreadNotifications()
+            ->select(['id', 'data', 'created_at'])
+            ->latest()
+            ->limit(6)
+            ->get();
+
+        $hasMoreThanFive = $recent->count() > 5;
+
         return view('livewire.notification-bell', [
-            'unreadCount' => Auth::user()->unreadNotifications()->count(),
-            'alerts' => Auth::user()->unreadNotifications()->latest()->limit(5)->get(),
+            'unreadCount' => $hasMoreThanFive ? Auth::user()->unreadNotifications()->count() : $recent->count(),
+            'alerts' => $hasMoreThanFive ? $recent->take(5) : $recent,
         ]);
     }
 }

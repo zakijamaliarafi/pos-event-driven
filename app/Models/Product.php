@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Domain\Catalog\CustomerCatalog;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -14,6 +15,13 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 class Product extends Model
 {
     use HasFactory, SoftDeletes;
+
+    protected static function booted(): void
+    {
+        static::saved(static fn () => CustomerCatalog::invalidate());
+        static::deleted(static fn () => CustomerCatalog::invalidate());
+        static::restored(static fn () => CustomerCatalog::invalidate());
+    }
 
     protected $fillable = [
         'category_id',

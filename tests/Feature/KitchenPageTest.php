@@ -234,3 +234,27 @@ test('kitchen feedback cannot be changed by the client', function (string $prope
     ['message', 'Fake success'],
     ['orderErrors', [1 => 'Fake error']],
 ])->throws(CannotUpdateLockedPropertyException::class);
+
+test('kitchen served lane scopes domain outbox aggregation to the thirty displayed orders', function () {
+    $staff = kitchenStaff();
+    for ($index = 0; $index < 32; $index++) {
+        $order = kitchenOrder('completed', now()->subMinutes(40 - $index)->toDateTimeString());
+        kitchenServiceEvent($order, 'OrderCompleted', now()->subMinutes(40 - $index)->toDateTimeString());
+    }
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    try {
+        Livewire::actingAs($staff)->test('pages::kitchen.view')
+            ->assertViewHas('lanes', fn (array $lanes): bool => $lanes['served']['orders']->count() === 30);
+        $outboxQueries = collect(DB::getQueryLog())->filter(
+            fn (array $entry): bool => str_contains($entry['query'], 'from `domain_outbox`')
+        )->values();
+    } finally {
+        DB::disableQueryLog();
+    }
+
+    expect($outboxQueries)->toHaveCount(1)
+        ->and($outboxQueries->first()['query'])->toContain('`aggregate_id` in')
+        ->and(count($outboxQueries->first()['bindings']))->toBe(33);
+});

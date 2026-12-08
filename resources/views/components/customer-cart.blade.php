@@ -18,7 +18,7 @@
                 @forelse($rows as $row)
                     <div wire:key="cart-{{ $context }}-{{ $row['key'] }}" class="border-b border-pos-border pb-4">
                         <div class="flex items-start gap-3">
-                            <x-customer-product-image :path="$row['product']?->image_url" :show-label="false" wire:key="customer-image-cart-{{ $context }}-{{ $row['key'] }}-{{ md5((string) ($row['product']?->image_url)) }}" class="size-14 rounded-xl" />
+                            <x-customer-product-image :path="$row['image_path']" :url="$row['image_url']" :show-label="false" wire:key="customer-image-cart-{{ $context }}-{{ $row['key'] }}-{{ md5((string) ($row['image_path'])) }}" class="size-14 rounded-xl" />
                             <div class="min-w-0 flex-1">
                                 <h3 class="break-words text-sm font-semibold">{{ $row['name'] }}</h3>
                                 <p class="mt-1 break-words text-xs text-pos-muted">{{ config('pos.currency') }} {{ number_format($row['price'] / 100, 0) }} / produk</p>
@@ -28,14 +28,14 @@
                             <p class="mt-2 text-xs leading-relaxed text-pos-danger" role="status">{{ $row['limit'] === 0 ? 'Produk ini tidak tersedia. Hapus dari keranjang.' : 'Jumlah tidak valid atau melebihi ketersediaan. Tersedia: '.$row['limit'].'. Kurangi atau hapus pilihan ini.' }}</p>
                         @endif
                         <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
-                            @if($row['product'] && $row['quantity'] > 0)
-                                <x-customer-quantity :product-id="$row['product']->id" :name="$row['name']" :quantity="$row['quantity']" :limit="$row['limit']" :context="$context" />
+                            @if($row['has_product'] && $row['quantity'] > 0)
+                                <x-customer-quantity :product-id="$row['product_id']" :name="$row['name']" :quantity="$row['quantity']" :limit="$row['limit']" :context="$context" />
                             @endif
                             <p class="break-words text-sm font-semibold text-pos-link">{{ config('pos.currency') }} {{ number_format($row['subtotal'] / 100, 0) }}</p>
-                            <flux:button type="button" variant="ghost" size="sm" x-on:click="remove(@js($row['key']))" wire:loading.attr="disabled" wire:target="submit,checkSubmission,viewPreviousSubmission,startNewSubmission" class="min-h-11 text-pos-danger!" aria-label="Hapus {{ $row['name'] }} dari keranjang">Hapus</flux:button>
+                            <button type="button" x-on:click="remove(@js($row['key']))" wire:loading.attr="disabled" wire:target="submit,checkSubmission,viewPreviousSubmission,startNewSubmission" class="inline-flex h-8 min-h-11 items-center justify-center rounded-md bg-transparent px-3 text-sm font-medium text-pos-danger transition hover:bg-pos-danger-soft disabled:pointer-events-none disabled:opacity-75" aria-label="Hapus {{ $row['name'] }} dari keranjang">Hapus</button>
                         </div>
-                        @if(! $row['invalid'] && $row['product'] && $row['quantity'] > 0)
-                            <x-customer-quantity-limit :product-id="$row['product']->id" :quantity="$row['quantity']" :limit="$row['limit']" class="mt-2" />
+                        @if(! $row['invalid'] && $row['has_product'] && $row['quantity'] > 0)
+                            <x-customer-quantity-limit :product-id="$row['product_id']" :quantity="$row['quantity']" :limit="$row['limit']" class="mt-2" />
                         @endif
                     </div>
                 @empty
@@ -43,13 +43,15 @@
                 @endforelse
             </div>
 
-            <div x-cloak x-show="ready" class="space-y-4">
+            <div wire:ignore x-cloak x-show="ready" class="space-y-4">
                 <template x-for="row in cartRows" :key="row.key">
                     <div class="border-b border-pos-border pb-4">
                         <div class="flex items-start gap-3">
-                            <div class="relative size-14 shrink-0 overflow-hidden rounded-xl bg-pos-soft" x-data="{ broken: false }">
+                            <div class="relative size-14 shrink-0 overflow-hidden rounded-xl bg-pos-soft" x-data="{ broken: false }" x-effect="row.imageUrl; broken = false">
                                 <div class="absolute inset-0 flex flex-col items-center justify-center gap-1 text-pos-muted" x-show="!row.imageUrl || broken" data-customer-image-fallback>
-                                    <flux:icon.photo class="size-8" />
+                                    <svg class="size-8 shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="m2.25 15.75 5.159-5.159a2.25 2.25 0 0 1 3.182 0l5.159 5.159m-1.5-1.5 1.409-1.409a2.25 2.25 0 0 1 3.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 0 0 1.5-1.5V6a1.5 1.5 0 0 0-1.5-1.5H3.75A1.5 1.5 0 0 0 2.25 6v12a1.5 1.5 0 0 0 1.5 1.5Zm10.5-11.25h.008v.008h-.008V8.25Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z" />
+                                    </svg>
                                     <span class="sr-only">Foto belum tersedia</span>
                                 </div>
                                 <template x-if="row.imageUrl">
@@ -67,13 +69,21 @@
                         <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
                             <template x-if="row.hasProduct && row.quantity > 0">
                                 <div class="flex items-center justify-between gap-1" role="group" x-bind:aria-label="'Jumlah ' + row.name">
-                                    <flux:button square type="button" x-on:click="decrement(row.productId)" wire:loading.attr="disabled" wire:target="checkSubmission,viewPreviousSubmission,startNewSubmission,submit" class="min-h-11 min-w-11" x-bind:aria-label="'Kurangi ' + row.name" icon="minus" />
+                                    <button type="button" x-on:click="decrement(row.productId)" wire:loading.attr="disabled" wire:target="checkSubmission,viewPreviousSubmission,startNewSubmission,submit" class="inline-flex h-10 min-h-11 w-10 min-w-11 items-center justify-center rounded-lg border border-pos-border bg-pos-surface text-pos-ink shadow-xs transition hover:bg-pos-soft disabled:pointer-events-none disabled:opacity-75" x-bind:aria-label="'Kurangi ' + row.name">
+                                        <svg class="size-5 shrink-0" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                            <path fill-rule="evenodd" d="M4 10a.75.75 0 0 1 .75-.75h10.5a.75.75 0 0 1 0 1.5H4.75A.75.75 0 0 1 4 10Z" clip-rule="evenodd" />
+                                        </svg>
+                                    </button>
                                     <span class="min-w-5 text-center text-sm font-semibold tabular-nums" aria-live="polite" x-text="row.quantity"></span>
-                                    <flux:button square type="button" x-on:click="increment(row.productId)" wire:loading.attr="disabled" wire:target="checkSubmission,viewPreviousSubmission,startNewSubmission,submit" x-bind:disabled="row.quantity >= row.limit" class="min-h-11 min-w-11" x-bind:aria-label="'Tambah ' + row.name" icon="plus" />
+                                    <button type="button" x-on:click="increment(row.productId)" wire:loading.attr="disabled" wire:target="checkSubmission,viewPreviousSubmission,startNewSubmission,submit" x-bind:disabled="row.quantity >= row.limit" class="inline-flex h-10 min-h-11 w-10 min-w-11 items-center justify-center rounded-lg border border-pos-border bg-pos-surface text-pos-ink shadow-xs transition hover:bg-pos-soft disabled:pointer-events-none disabled:opacity-75" x-bind:aria-label="'Tambah ' + row.name">
+                                        <svg class="size-5 shrink-0" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                            <path d="M10.75 4.75a.75.75 0 0 0-1.5 0v4.5h-4.5a.75.75 0 0 0 0 1.5h4.5v4.5a.75.75 0 0 0 1.5 0v-4.5h4.5a.75.75 0 0 0 0-1.5h-4.5v-4.5Z" />
+                                        </svg>
+                                    </button>
                                 </div>
                             </template>
                             <p class="break-words text-sm font-semibold text-pos-link" x-text="row.subtotalText"></p>
-                            <flux:button type="button" variant="ghost" size="sm" x-on:click="remove(row.key)" wire:loading.attr="disabled" wire:target="submit,checkSubmission,viewPreviousSubmission,startNewSubmission" class="min-h-11 text-pos-danger!" x-bind:aria-label="'Hapus ' + row.name + ' dari keranjang'">Hapus</flux:button>
+                            <button type="button" x-on:click="remove(row.key)" wire:loading.attr="disabled" wire:target="submit,checkSubmission,viewPreviousSubmission,startNewSubmission" class="inline-flex h-8 min-h-11 items-center justify-center rounded-md bg-transparent px-3 text-sm font-medium text-pos-danger transition hover:bg-pos-danger-soft disabled:pointer-events-none disabled:opacity-75" x-bind:aria-label="'Hapus ' + row.name + ' dari keranjang'">Hapus</button>
                         </div>
                         <template x-if="!row.invalid && row.hasProduct && row.quantity > 0 && row.quantity >= row.limit && row.limit > 0">
                             <p class="mt-2 text-xs leading-snug text-pos-muted" role="status" data-test="customer-quantity-limit" x-text="limitNotice(row.productId, row.limit)"></p>

@@ -3,7 +3,10 @@ use App\Domain\Catalog\ProductAvailability;
 use App\Domain\Orders\RecordCashPayment;
 use App\Models\Order;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -84,7 +87,7 @@ new class extends Component {
     public function selectOrder(int $orderId): void
     {
         $this->authorizeCashier();
-        $order = $this->activeOrders()->find($orderId);
+        $order = $this->activeOrders()->select(['id'])->find($orderId);
 
         if (! $order) {
             $this->selectedOrderId = null;
@@ -158,7 +161,7 @@ new class extends Component {
         $this->resetValidation('confirmation');
 
         try {
-            $order = $this->activeOrders()->findOrFail($orderId);
+            $order = $this->activeOrders()->select(['id', 'order_number'])->findOrFail($orderId);
             $this->selectedOrderId = $order->id;
             $this->confirmationOrderId = $order->id;
             $this->confirmationOrderNumber = $order->order_number;
@@ -191,10 +194,26 @@ new class extends Component {
 
     private function orderDetails(Builder $query): Builder
     {
-        return $query->select('orders.*')->selectSub(
-            DB::table('cash_payments')->selectRaw('COUNT(*)')->whereColumn('cash_payments.order_id', 'orders.id'),
-            'has_cash_payment'
-        )->with(['items.product' => fn ($query) => $query->withTrashed()]);
+        return $query
+            ->select([
+                'orders.id',
+                'orders.order_number',
+                'orders.table_number',
+                'orders.status',
+                'orders.order_type',
+                'orders.total_amount',
+                'orders.customer_name',
+                'orders.customer_phone',
+                'orders.created_at',
+            ])
+            ->selectSub(
+                DB::table('cash_payments')->selectRaw('COUNT(*)')->whereColumn('cash_payments.order_id', 'orders.id'),
+                'has_cash_payment'
+            )
+            ->with([
+                'items' => fn ($query) => $query->select(['id', 'order_id', 'product_id', 'quantity', 'unit_price', 'subtotal', 'notes']),
+                'items.product' => fn ($query) => $query->withTrashed()->select(['id', 'name', 'deleted_at']),
+            ]);
     }
 
     private function activeOrders(): Builder
@@ -222,10 +241,42 @@ new class extends Component {
     {
         $this->authorizeCashier();
 
-        $orderRows = $this->orderDetails($this->filteredOrders())
-            ->latest()
-            ->orderByDesc('id')
-            ->paginate(10, pageName: 'ordersPage');
+        $counts = DB::table('orders')
+            ->whereIn('status', self::ACTIVE_STATUSES)
+            ->selectRaw('COUNT(*) AS active_count')
+            ->selectRaw("COALESCE(SUM(CASE WHEN status = 'awaiting_payment' AND NOT EXISTS (SELECT 1 FROM cash_payments WHERE cash_payments.order_id = orders.id) THEN 1 ELSE 0 END), 0) AS payable_count")
+            ->first();
+        $activeCount = (int) ($counts->active_count ?? 0);
+        $payableCount = (int) ($counts->payable_count ?? 0);
+
+        $perPage = 10;
+        if (trim($this->orderSearch) === '') {
+            $unfilteredTotal = $this->orderFilter === 'payable' ? $payableCount : $activeCount;
+            $page = $this->getPage('ordersPage');
+            $items = $unfilteredTotal === 0
+                ? new EloquentCollection
+                : $this->orderDetails($this->filteredOrders())
+                    ->latest()
+                    ->orderByDesc('id')
+                    ->forPage($page, $perPage)
+                    ->get();
+
+            $orderRows = new LengthAwarePaginator(
+                $items,
+                $unfilteredTotal,
+                $perPage,
+                $page,
+                [
+                    'path' => Paginator::resolveCurrentPath(),
+                    'pageName' => 'ordersPage',
+                ],
+            );
+        } else {
+            $orderRows = $this->orderDetails($this->filteredOrders())
+                ->latest()
+                ->orderByDesc('id')
+                ->paginate($perPage, pageName: 'ordersPage');
+        }
 
         foreach ($orderRows as $order) {
             $order->setAttribute('can_pay', $this->canPay($order));
@@ -284,8 +335,8 @@ new class extends Component {
             'orderRows' => $orderRows,
             'cashierClientOrders' => $cashierClientOrders,
             'zeroMoneyText' => $this->formatCashierMoney(0),
-            'activeCount' => $this->activeOrders()->count(),
-            'payableCount' => $this->payableOrders($this->activeOrders())->count(),
+            'activeCount' => $activeCount,
+            'payableCount' => $payableCount,
             'selectedOrder' => $selectedOrder,
             'selectedOrderCanPay' => $selectedOrder !== null && $this->canPay($selectedOrder),
             'confirmationOrder' => $confirmationOrder,

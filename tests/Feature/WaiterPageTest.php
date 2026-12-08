@@ -357,3 +357,19 @@ test('opening an unavailable order clears the previous confirmation identity', f
         ->call('serve', $order->id)->assertForbidden();
     expect($order->fresh()->status)->toBe('ready');
 });
+
+test('waiter workspace skips redundant lane count queries when search is empty', function () {
+    waiterPageOrder('ready');
+    waiterPageOrder('awaiting_verification');
+
+    DB::flushQueryLog();
+    DB::enableQueryLog();
+    try {
+        Livewire::test('pages::waiter.view')->assertViewHas('activeCount', 2);
+        $queries = array_column(DB::getQueryLog(), 'query');
+    } finally {
+        DB::disableQueryLog();
+    }
+
+    expect(collect($queries)->filter(fn (string $sql): bool => str_contains(strtolower($sql), 'count(*)'))->count())->toBe(0);
+});
