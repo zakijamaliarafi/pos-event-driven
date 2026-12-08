@@ -8,6 +8,7 @@ use App\Domain\Orders\TransitionOrder;
 use App\Models\Order;
 use App\Models\Product;
 use Illuminate\Support\Facades\Cookie;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -274,6 +275,22 @@ new class extends Component {
             ];
         })->filter()->values();
 
+        $clientProducts = $available->keyBy('id')->union($selected->only($selectedIds));
+        $catalogClientMap = $clientProducts->mapWithKeys(function (Product $product) use ($availableQuantities): array {
+            $portions = ! $product->trashed() ? ($availableQuantities[$product->id] ?? 0) : 0;
+
+            return [(string) $product->id => [
+                'id' => $product->id,
+                'name' => $product->name,
+                'categoryId' => (string) ($product->category_id ?? ''),
+                'price' => ProductAvailability::hundredths($product->active_price),
+                'limit' => min(100, $portions),
+                'portions' => $portions,
+                'imageUrl' => $product->image_url ? Storage::disk('public')->url($product->image_url) : null,
+                'available' => ! $product->trashed() && $portions > 0,
+            ]];
+        })->all();
+
         $owned = Order::query()
             ->select(['id', 'order_number', 'status', 'order_type', 'table_number', 'total_amount', 'created_at'])
             ->where('device_id', $this->deviceId);
@@ -283,6 +300,8 @@ new class extends Component {
         return [
             'recoveryOrder' => $this->submissionRecoveryOrder($orders),
             'products' => $products,
+            'allAvailableProducts' => $available,
+            'catalogClientMap' => $catalogClientMap,
             'categories' => $categories,
             'availableQuantities' => $availableQuantities,
             'lowStockThreshold' => self::LOW_STOCK_THRESHOLD,
@@ -299,11 +318,30 @@ new class extends Component {
 };
 ?>
 
-<div class="min-h-screen bg-pos-canvas text-pos-ink" x-data data-customer-order>
+<div class="min-h-screen bg-pos-canvas text-pos-ink" x-data="customerOrderApp()" data-customer-order>
+    @php
+        $customerPayload = [
+            'catalog' => $catalogClientMap,
+            'currency' => config('pos.currency'),
+            'linkedTable' => $linkedTableNumber,
+            'serverMessage' => $message,
+            'messages' => [
+                'unavailable' => __('orders.errors.product_unavailable'),
+                'limitReached' => __('orders.messages.product_limit_reached', ['name' => ':name', 'limit' => ':limit']),
+                'maxOrder' => __('orders.messages.max_order_quantity_reached'),
+                'maxAvailable' => __('orders.messages.max_available_quantity_reached', ['limit' => ':limit']),
+            ],
+        ];
+    @endphp
+    <script type="application/json" x-ref="catalogPayload" data-payload-hash="{{ md5(json_encode($customerPayload)) }}">@json($customerPayload)</script>
+
     <x-pos-nav :customer-toolbar="true" :show-navigation="false">
         <x-slot:customerContext>
-            <span class="inline-flex min-h-8 max-w-full items-center rounded-lg border border-pos-border-strong bg-pos-soft px-3 text-sm font-semibold text-pos-link" data-test="customer-table-badge">
-                {{ $linkedTableNumber !== null ? 'Meja '.$linkedTableNumber : ($tableNumber !== '' ? 'Meja '.$tableNumber : 'Pilih meja') }}
+            @php
+                $initialTableBadge = $linkedTableNumber !== null ? 'Meja '.$linkedTableNumber : ($tableNumber !== '' ? 'Meja '.$tableNumber : 'Pilih meja');
+            @endphp
+            <span class="inline-flex min-h-8 max-w-full items-center rounded-lg border border-pos-border-strong bg-pos-soft px-3 text-sm font-semibold text-pos-link" data-test="customer-table-badge" x-text="ready ? tableBadgeText : @js($initialTableBadge)">
+                {{ $initialTableBadge }}
             </span>
         </x-slot:customerContext>
         <x-slot:customerActions>
@@ -311,60 +349,99 @@ new class extends Component {
                 <flux:icon.clipboard-document-list class="size-5 shrink-0" />
                 <span><span class="sr-only sm:not-sr-only">Pesanan </span><span class="tabular-nums">({{ $activeOrders->count() }})</span></span>
             </flux:button>
-            <flux:button variant="primary" x-on:click="if (window.matchMedia('(min-width: 1024px)').matches) { document.getElementById('desktop-cart-heading').focus(); document.getElementById('desktop-cart').scrollIntoView({ block: 'nearest' }); } else { $wire.showCart = true; }" class="min-h-11" data-customer-open="cart" aria-label="Keranjang: {{ $cartQuantity }} produk">
+            <flux:button variant="primary" x-on:click="if (window.matchMedia('(min-width: 1024px)').matches) { document.getElementById('desktop-cart-heading').focus(); document.getElementById('desktop-cart').scrollIntoView({ block: 'nearest' }); } else { $wire.showCart = true; }" class="min-h-11" data-customer-open="cart" aria-label="Keranjang: {{ $cartQuantity }} produk" x-bind:aria-label="'Keranjang: ' + (ready ? cartQuantity : {{ $cartQuantity }}) + ' produk'">
                 <flux:icon.shopping-cart class="size-5 shrink-0" />
-                <span><span class="sr-only sm:not-sr-only">Keranjang </span><span class="tabular-nums">({{ $cartQuantity }})</span></span>
+                <span><span class="sr-only sm:not-sr-only">Keranjang </span><span class="tabular-nums">(<span x-text="ready ? cartQuantity : '{{ $cartQuantity }}'">{{ $cartQuantity }}</span>)</span></span>
             </flux:button>
         </x-slot:customerActions>
     </x-pos-nav>
 
     <main class="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
         <div class="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
-            <section class="min-w-0 space-y-5" aria-label="Menu produk" wire:loading.attr="aria-busy" wire:target="search,categoryId,refreshOrders">
+            <section class="min-w-0 space-y-5" aria-label="Menu produk" wire:loading.attr="aria-busy" wire:target="refreshOrders">
                 <h1 class="sr-only">Menu</h1>
-                @if($message)
-                    <p role="status" class="rounded-xl border border-pos-border bg-pos-soft p-4 text-sm leading-relaxed">{{ $message }}</p>
-                @endif
-                <flux:input type="search" aria-label="Cari menu" placeholder="Cari nama menu…" wire:model.live.debounce.300ms="search" class="min-h-11" />
+                <p
+                    role="status"
+                    @if(! $message) x-cloak @endif
+                    x-show="ready ? clientMessage !== '' : {{ $message !== '' ? 'true' : 'false' }}"
+                    x-text="ready ? clientMessage : @js($message)"
+                    class="rounded-xl border border-pos-border bg-pos-soft p-4 text-sm leading-relaxed"
+                >{{ $message }}</p>
+                <flux:input type="search" aria-label="Cari menu" placeholder="Cari nama menu…" wire:model="search" class="min-h-11" />
                 <div class="flex gap-2 overflow-x-auto pb-2" role="group" aria-label="Kategori menu">
-                    <button type="button" wire:click="$set('categoryId', '')" aria-pressed="{{ $categoryId === '' ? 'true' : 'false' }}" class="min-h-11 shrink-0 rounded-full border px-5 text-sm font-semibold {{ $categoryId === '' ? 'border-pos-action bg-pos-action text-pos-action-foreground' : 'border-pos-border bg-pos-surface text-pos-muted hover:border-pos-border-strong' }}">Semua</button>
+                    <button
+                        type="button"
+                        x-on:click="setCategory('')"
+                        aria-pressed="{{ $categoryId === '' ? 'true' : 'false' }}"
+                        x-bind:aria-pressed="String($wire.categoryId ?? '') === '' ? 'true' : 'false'"
+                        class="min-h-11 shrink-0 rounded-full border px-5 text-sm font-semibold {{ $categoryId === '' ? 'border-pos-action bg-pos-action text-pos-action-foreground' : 'border-pos-border bg-pos-surface text-pos-muted hover:border-pos-border-strong' }}"
+                        x-bind:class="String($wire.categoryId ?? '') === '' ? 'border-pos-action bg-pos-action text-pos-action-foreground' : 'border-pos-border bg-pos-surface text-pos-muted hover:border-pos-border-strong'"
+                    >Semua</button>
                     @foreach($categories as $category)
-                        <button type="button" wire:key="customer-category-{{ $category->id }}" wire:click="$set('categoryId', '{{ $category->id }}')" aria-pressed="{{ $categoryId === (string) $category->id ? 'true' : 'false' }}" class="min-h-11 max-w-64 shrink-0 break-words rounded-full border px-5 text-sm font-semibold {{ $categoryId === (string) $category->id ? 'border-pos-action bg-pos-action text-pos-action-foreground' : 'border-pos-border bg-pos-surface text-pos-muted hover:border-pos-border-strong' }}">{{ $category->name }}</button>
+                        <button
+                            type="button"
+                            wire:key="customer-category-{{ $category->id }}"
+                            x-on:click="setCategory('{{ $category->id }}')"
+                            aria-pressed="{{ $categoryId === (string) $category->id ? 'true' : 'false' }}"
+                            x-bind:aria-pressed="String($wire.categoryId ?? '') === '{{ $category->id }}' ? 'true' : 'false'"
+                            class="min-h-11 max-w-64 shrink-0 break-words rounded-full border px-5 text-sm font-semibold {{ $categoryId === (string) $category->id ? 'border-pos-action bg-pos-action text-pos-action-foreground' : 'border-pos-border bg-pos-surface text-pos-muted hover:border-pos-border-strong' }}"
+                            x-bind:class="String($wire.categoryId ?? '') === '{{ $category->id }}' ? 'border-pos-action bg-pos-action text-pos-action-foreground' : 'border-pos-border bg-pos-surface text-pos-muted hover:border-pos-border-strong'"
+                        >{{ $category->name }}</button>
                     @endforeach
                 </div>
-                <p wire:loading.delay wire:target="search,categoryId,refreshOrders" role="status" class="text-sm text-pos-muted">Memuat menu…</p>
+                <p wire:loading.delay wire:target="refreshOrders" role="status" class="text-sm text-pos-muted">Memuat menu…</p>
 
                 <div class="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:gap-4 md:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3">
-                    @forelse($products as $product)
-                        @php($quantity = $cartQuantitiesByProduct[(string) $product->id] ?? 0)
-                        <article wire:key="customer-product-{{ $product->id }}" class="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-pos-border bg-pos-surface shadow-sm">
-                            <x-customer-product-image :path="$product->image_url" wire:key="customer-image-menu-{{ $product->id }}-{{ md5((string) $product->image_url) }}" class="aspect-[6/5] w-full" />
-                            <div class="flex flex-1 flex-col gap-2 p-3 sm:p-4">
-                                <h2 class="break-words font-semibold leading-snug">{{ $product->name }}</h2>
-                                <p class="break-words text-base font-bold text-pos-link">{{ config('pos.currency') }} {{ number_format($product->active_price, 0) }}</p>
-                                @if($availableQuantities[$product->id] <= $lowStockThreshold)
-                                    <p class="inline-flex w-fit items-center rounded-full border border-pos-danger-border bg-pos-danger-soft px-2.5 py-0.5 text-xs font-semibold text-pos-danger" data-test="low-stock-badge">Tersisa {{ $availableQuantities[$product->id] }}</p>
-                                @endif
-                                <div class="mt-auto space-y-1.5 pt-2">
-                                    @if($quantity > 0)
-                                        <x-customer-quantity :product-id="$product->id" :name="$product->name" :quantity="$quantity" :limit="min(100, $availableQuantities[$product->id])" />
-                                        <x-customer-quantity-limit :quantity="$quantity" :limit="min(100, $availableQuantities[$product->id])" class="text-center" />
-                                    @else
-                                        <flux:button wire:click="increment({{ $product->id }})" wire:loading.attr="disabled" wire:target="checkSubmission,viewPreviousSubmission,startNewSubmission,submit,increment({{ $product->id }})" class="min-h-11 w-full" aria-label="Tambah {{ $product->name }} ke keranjang">Tambah</flux:button>
+                    @if($hasAvailableProducts)
+                        @php($visibleIds = $products->modelKeys())
+                        @foreach($allAvailableProducts as $product)
+                            @php($quantity = $cartQuantitiesByProduct[(string) $product->id] ?? 0)
+                            @php($productLimit = min(100, $availableQuantities[$product->id]))
+                            @php($lowerName = mb_strtolower($product->name))
+                            @php($initiallyVisible = in_array($product->id, $visibleIds, true))
+                            <article
+                                wire:key="customer-product-{{ $product->id }}"
+                                x-show="ready ? matchesProduct('{{ $product->category_id }}', @js($lowerName)) : {{ $initiallyVisible ? 'true' : 'false' }}"
+                                @if(! $initiallyVisible) x-cloak @endif
+                                class="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-pos-border bg-pos-surface shadow-sm"
+                            >
+                                <x-customer-product-image :path="$product->image_url" wire:key="customer-image-menu-{{ $product->id }}-{{ md5((string) $product->image_url) }}" class="aspect-[6/5] w-full" />
+                                <div class="flex flex-1 flex-col gap-2 p-3 sm:p-4">
+                                    <h2 class="break-words font-semibold leading-snug">{{ $product->name }}</h2>
+                                    <p class="break-words text-base font-bold text-pos-link">{{ config('pos.currency') }} {{ number_format($product->active_price, 0) }}</p>
+                                    @if($availableQuantities[$product->id] <= $lowStockThreshold)
+                                        <p class="inline-flex w-fit items-center rounded-full border border-pos-danger-border bg-pos-danger-soft px-2.5 py-0.5 text-xs font-semibold text-pos-danger" data-test="low-stock-badge">Tersisa {{ $availableQuantities[$product->id] }}</p>
                                     @endif
+                                    <div class="mt-auto space-y-1.5 pt-2">
+                                        <div @if($quantity === 0) x-cloak @endif x-show="ready ? qty({{ $product->id }}) > 0 : {{ $quantity > 0 ? 'true' : 'false' }}" class="space-y-1.5">
+                                            <x-customer-quantity :product-id="$product->id" :name="$product->name" :quantity="$quantity" :limit="$productLimit" />
+                                            <x-customer-quantity-limit :product-id="$product->id" :quantity="$quantity" :limit="$productLimit" class="text-center" />
+                                        </div>
+                                        <div @if($quantity > 0) x-cloak @endif x-show="ready ? qty({{ $product->id }}) === 0 : {{ $quantity === 0 ? 'true' : 'false' }}">
+                                            <flux:button type="button" x-on:click="increment({{ $product->id }})" wire:loading.attr="disabled" wire:target="checkSubmission,viewPreviousSubmission,startNewSubmission,submit" class="min-h-11 w-full" aria-label="Tambah {{ $product->name }} ke keranjang">Tambah</flux:button>
+                                        </div>
+                                    </div>
                                 </div>
-                            </div>
-                        </article>
-                    @empty
+                            </article>
+                        @endforeach
+
+                        <div
+                            @if($products->isNotEmpty()) x-cloak @endif
+                            x-show="ready ? visibleProductCount === 0 : {{ $products->isEmpty() ? 'true' : 'false' }}"
+                            class="col-span-full rounded-2xl border border-dashed border-pos-border-strong bg-pos-surface p-8 text-center"
+                        >
+                            <flux:icon.shopping-bag class="mx-auto mb-3 size-9 text-pos-muted" />
+                            <h2 class="font-semibold">Menu tidak ditemukan</h2>
+                            <p class="mt-2 text-sm text-pos-muted">Coba nama menu atau kategori lain.</p>
+                            <flux:button type="button" x-on:click="resetFilters()" class="mt-4 min-h-11">Reset pencarian</flux:button>
+                        </div>
+                    @else
                         <div class="col-span-full rounded-2xl border border-dashed border-pos-border-strong bg-pos-surface p-8 text-center">
                             <flux:icon.shopping-bag class="mx-auto mb-3 size-9 text-pos-muted" />
-                            <h2 class="font-semibold">{{ $hasAvailableProducts ? 'Menu tidak ditemukan' : 'Belum ada produk yang tersedia.' }}</h2>
-                            <p class="mt-2 text-sm text-pos-muted">{{ $hasAvailableProducts ? 'Coba nama menu atau kategori lain.' : 'Silakan tanyakan ketersediaan menu kepada pramusaji.' }}</p>
-                            @if($hasAvailableProducts)
-                                <flux:button wire:click="resetFilters" class="mt-4 min-h-11">Reset pencarian</flux:button>
-                            @endif
+                            <h2 class="font-semibold">Belum ada produk yang tersedia.</h2>
+                            <p class="mt-2 text-sm text-pos-muted">Silakan tanyakan ketersediaan menu kepada pramusaji.</p>
                         </div>
-                    @endforelse
+                    @endif
                 </div>
             </section>
 

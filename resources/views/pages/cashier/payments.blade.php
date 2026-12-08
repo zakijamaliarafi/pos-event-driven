@@ -213,6 +213,11 @@ new class extends Component {
         return ! $order->has_cash_payment && $order->status === 'awaiting_payment';
     }
 
+    private function formatCashierMoney(int $hundredths): string
+    {
+        return config('pos.currency').' '.number_format($hundredths / 100, $hundredths % 100 === 0 ? 0 : 2);
+    }
+
     public function with(): array
     {
         $this->authorizeCashier();
@@ -236,12 +241,49 @@ new class extends Component {
             }
         }
 
+        $clientPool = $orderRows->getCollection()->keyBy('id');
+        if ($selectedOrder && ! $clientPool->has($selectedOrder->id)) {
+            $clientPool->put($selectedOrder->id, $selectedOrder);
+        }
+
+        $cashierClientOrders = $clientPool->mapWithKeys(function (Order $order): array {
+            $orderedAt = $order->created_at->timezone(config('app.timezone'));
+            $canPay = $this->canPay($order);
+
+            return [(string) $order->id => [
+                'id' => $order->id,
+                'orderNumber' => $order->order_number,
+                'customerName' => $order->customer_name ?: 'Pelanggan',
+                'customerPhone' => filled($order->customer_phone) ? (string) $order->customer_phone : null,
+                'tableDisplay' => $order->order_type === 'takeaway' ? '—' : (string) $order->table_number,
+                'orderedAtIso' => $order->created_at->toIso8601String(),
+                'orderedAtText' => $orderedAt->translatedFormat('d M Y H:i'),
+                'status' => $order->status,
+                'statusLabel' => $order->status === 'awaiting_payment' ? '' : __('orders.status.'.$order->status),
+                'hasCashPayment' => (bool) $order->has_cash_payment,
+                'canPay' => $canPay,
+                'menuCount' => $order->items->count(),
+                'unitCount' => (int) $order->items->sum('quantity'),
+                'totalText' => $this->formatCashierMoney(ProductAvailability::hundredths($order->total_amount)),
+                'items' => $order->items->map(fn ($item): array => [
+                    'id' => $item->id,
+                    'name' => $item->product?->name ?? 'Produk tidak tersedia',
+                    'quantity' => (int) $item->quantity,
+                    'unitPriceText' => $this->formatCashierMoney(ProductAvailability::hundredths($item->unit_price)),
+                    'subtotalText' => $this->formatCashierMoney(ProductAvailability::hundredths($item->subtotal)),
+                    'notes' => filled($item->notes) ? (string) $item->notes : null,
+                ])->values()->all(),
+            ]];
+        })->all();
+
         $confirmationOrder = $this->confirmationOrderId === null
             ? null
             : ($selectedOrder?->id === $this->confirmationOrderId ? $selectedOrder : $this->orderDetails(Order::query())->find($this->confirmationOrderId));
 
         return [
             'orderRows' => $orderRows,
+            'cashierClientOrders' => $cashierClientOrders,
+            'zeroMoneyText' => $this->formatCashierMoney(0),
             'activeCount' => $this->activeOrders()->count(),
             'payableCount' => $this->payableOrders($this->activeOrders())->count(),
             'selectedOrder' => $selectedOrder,
@@ -253,7 +295,11 @@ new class extends Component {
 };
 ?>
 
-<div class="min-h-screen bg-pos-canvas text-pos-ink lg:grid lg:grid-cols-[minmax(0,1fr)_24rem] xl:grid-cols-[minmax(0,1fr)_27rem]" data-cashier-page>
+<div class="min-h-screen bg-pos-canvas text-pos-ink lg:grid lg:grid-cols-[minmax(0,1fr)_24rem] xl:grid-cols-[minmax(0,1fr)_27rem]" x-data="cashierWorkspace()" data-cashier-page>
+    @php
+        $cashierPayload = ['orders' => $cashierClientOrders, 'serverSelectedId' => $selectedOrder?->id, 'zeroMoney' => $zeroMoneyText];
+    @endphp
+    <script type="application/json" x-ref="cashierPayload" data-payload-hash="{{ md5(json_encode($cashierPayload)) }}">@json($cashierPayload)</script>
     <div class="flex min-h-0 min-w-0 flex-col">
         <x-pos-nav :show-navigation="false">
             <x-slot:brandMeta>
@@ -295,7 +341,7 @@ new class extends Component {
                     </flux:select>
                 </div>
 
-                <p wire:loading.delay wire:target="orderSearch,orderFilter,resetOrderFilters,selectOrder,clearSelection,refreshOrders,previousPage,nextPage" role="status" class="text-sm text-pos-muted">Memuat pesanan…</p>
+                <p wire:loading.delay wire:target="orderSearch,orderFilter,resetOrderFilters,refreshOrders,previousPage,nextPage" role="status" class="text-sm text-pos-muted">Memuat pesanan…</p>
 
                 @if($orderRows->isEmpty())
                     <div class="flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-pos-border-strong bg-pos-surface px-6 py-14 text-center">
@@ -319,8 +365,9 @@ new class extends Component {
                             <div wire:key="cashier-order-card-{{ $order->id }}" role="listitem" class="min-w-0">
                                 <button
                                     type="button"
-                                    wire:click="selectOrder({{ $order->id }})"
+                                    x-on:click="selectOrder({{ $order->id }})"
                                     aria-pressed="{{ $isSelected ? 'true' : 'false' }}"
+                                    x-bind:aria-pressed="(ready ? isSelected({{ $order->id }}) : {{ $isSelected ? 'true' : 'false' }}) ? 'true' : 'false'"
                                     data-cashier-order="{{ $order->id }}"
                                     data-test="cashier-select-order-{{ $order->id }}"
                                     @class([
@@ -328,6 +375,7 @@ new class extends Component {
                                         'border-pos-action bg-pos-soft ring-2 ring-pos-action shadow-sm' => $isSelected,
                                         'border-pos-border bg-pos-surface shadow-xs hover:border-pos-border-strong hover:bg-pos-soft/50' => ! $isSelected,
                                     ])
+                                    x-bind:class="(ready ? isSelected({{ $order->id }}) : {{ $isSelected ? 'true' : 'false' }}) ? 'border-pos-action bg-pos-soft ring-2 ring-pos-action shadow-sm' : 'border-pos-border bg-pos-surface shadow-xs hover:border-pos-border-strong hover:bg-pos-soft/50'"
                                 >
                                     <div class="w-full min-w-0 space-y-2.5">
                                         <div class="flex flex-wrap items-start justify-between gap-2">
@@ -361,10 +409,12 @@ new class extends Component {
                                         <div class="min-w-0">
                                             @if($order->has_cash_payment && $order->status === 'awaiting_payment')
                                                 <span class="text-xs font-medium text-pos-muted">Pembayaran sedang diproses</span>
-                                            @elseif($isSelected)
-                                                <span class="text-xs font-semibold text-pos-link">Sedang ditampilkan</span>
                                             @else
-                                                <span class="text-xs font-medium text-pos-link">Pilih untuk rincian</span>
+                                                <span
+                                                    class="text-xs text-pos-link {{ $isSelected ? 'font-semibold' : 'font-medium' }}"
+                                                    x-bind:class="(ready ? isSelected({{ $order->id }}) : {{ $isSelected ? 'true' : 'false' }}) ? 'font-semibold' : 'font-medium'"
+                                                    x-text="(ready ? isSelected({{ $order->id }}) : {{ $isSelected ? 'true' : 'false' }}) ? 'Sedang ditampilkan' : 'Pilih untuk rincian'"
+                                                >{{ $isSelected ? 'Sedang ditampilkan' : 'Pilih untuk rincian' }}</span>
                                             @endif
                                         </div>
                                         <span class="break-words text-base font-bold tabular-nums text-pos-ink">
@@ -396,153 +446,252 @@ new class extends Component {
     >
         <div class="flex shrink-0 items-center justify-between gap-3 border-b border-pos-border px-5 py-4 sm:px-6">
             <h2 id="cashier-detail-heading" tabindex="-1" class="text-xl font-bold">Rincian pesanan</h2>
-            @if($selectedOrder)
-                <button
-                    type="button"
-                    wire:click="clearSelection"
-                    wire:loading.attr="disabled"
-                    aria-label="Tutup rincian pesanan"
-                    data-test="cashier-clear-selection"
-                    class="inline-flex min-h-11 items-center rounded-lg px-2.5 text-xs font-bold tracking-wide text-pos-danger uppercase hover:bg-pos-danger-soft"
-                >
-                    Tutup rincian
-                </button>
-            @endif
+            <button
+                type="button"
+                @if(! $selectedOrder) x-cloak @endif
+                x-show="ready ? selectedOrder !== null : {{ $selectedOrder ? 'true' : 'false' }}"
+                x-on:click="clearSelection()"
+                aria-label="Tutup rincian pesanan"
+                data-test="cashier-clear-selection"
+                class="inline-flex min-h-11 items-center rounded-lg px-2.5 text-xs font-bold tracking-wide text-pos-danger uppercase hover:bg-pos-danger-soft"
+            >
+                Tutup rincian
+            </button>
         </div>
 
         <div class="min-h-0 flex-1 overflow-y-auto p-5 sm:p-6" data-cashier-detail-body>
-            @if($selectedOrder)
-                @php
-                    $selectedOrderedAt = $selectedOrder->created_at->timezone(config('app.timezone'));
-                    $selectedTotalUnits = $selectedOrder->items->sum('quantity');
-                @endphp
-                <div class="space-y-5">
-                    <dl class="space-y-3">
-                        <div class="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-3">
+            <div x-show="!ready" class="h-full">
+                @if($selectedOrder)
+                    @php
+                        $selectedOrderedAt = $selectedOrder->created_at->timezone(config('app.timezone'));
+                        $selectedTotalUnits = $selectedOrder->items->sum('quantity');
+                    @endphp
+                    <div class="space-y-5">
+                        <dl class="space-y-3">
+                            <div class="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-3">
+                                <div>
+                                    <dt class="text-[11px] font-bold tracking-wide text-pos-muted uppercase">No. meja</dt>
+                                    <dd class="mt-1 rounded-xl border border-pos-border bg-pos-canvas px-3 py-2.5 text-sm font-bold tabular-nums">
+                                        {{ $selectedOrder->order_type === 'takeaway' ? '—' : $selectedOrder->table_number }}
+                                    </dd>
+                                </div>
+                                <div class="min-w-0">
+                                    <dt class="text-[11px] font-bold tracking-wide text-pos-muted uppercase">Nama pelanggan</dt>
+                                    <dd class="mt-1 break-words rounded-xl border border-pos-border bg-pos-canvas px-3 py-2.5 text-sm font-semibold">
+                                        {{ $selectedOrder->customer_name ?: 'Pelanggan' }}
+                                    </dd>
+                                </div>
+                            </div>
+
                             <div>
-                                <dt class="text-[11px] font-bold tracking-wide text-pos-muted uppercase">No. meja</dt>
-                                <dd class="mt-1 rounded-xl border border-pos-border bg-pos-canvas px-3 py-2.5 text-sm font-bold tabular-nums">
-                                    {{ $selectedOrder->order_type === 'takeaway' ? '—' : $selectedOrder->table_number }}
-                                </dd>
-                            </div>
-                            <div class="min-w-0">
-                                <dt class="text-[11px] font-bold tracking-wide text-pos-muted uppercase">Nama pelanggan</dt>
-                                <dd class="mt-1 break-words rounded-xl border border-pos-border bg-pos-canvas px-3 py-2.5 text-sm font-semibold">
-                                    {{ $selectedOrder->customer_name ?: 'Pelanggan' }}
-                                </dd>
-                            </div>
-                        </div>
-
-                        <div>
-                            <dt class="text-[11px] font-bold tracking-wide text-pos-muted uppercase">Nomor pesanan & kontak</dt>
-                            <dd class="mt-1 space-y-1 rounded-xl border border-pos-border bg-pos-canvas px-3.5 py-2.5 text-xs">
-                                <p class="break-all font-semibold text-pos-ink">{{ $selectedOrder->order_number }}</p>
-                                <p class="text-pos-muted">
-                                    Dipesan <time datetime="{{ $selectedOrder->created_at->toIso8601String() }}" class="tabular-nums">{{ $selectedOrderedAt->translatedFormat('d M Y H:i') }}</time>
-                                    @if(filled($selectedOrder->customer_phone))
-                                        <span>· Telp {{ $selectedOrder->customer_phone }}</span>
-                                    @endif
-                                </p>
-                            </dd>
-                        </div>
-
-                        @if($selectedOrder->status !== 'awaiting_payment')
-                            <div class="rounded-xl border border-pos-border bg-pos-soft/60 px-3.5 py-3">
-                                <dt class="sr-only">Status pesanan</dt>
-                                <dd><x-cashier-order-status :order="$selectedOrder" /></dd>
-                            </div>
-                        @endif
-                    </dl>
-
-                    <div class="space-y-3 border-t border-pos-border pt-4">
-                        <div class="flex items-center justify-between gap-2">
-                            <h3 class="text-sm font-bold">Rincian harga</h3>
-                            <span class="text-xs font-medium tabular-nums text-pos-muted">{{ $selectedOrder->items->count() }} menu · {{ $selectedTotalUnits }} item</span>
-                        </div>
-
-                        <ul class="divide-y divide-pos-border rounded-xl border border-pos-border bg-pos-canvas/50 px-3.5" aria-label="Rincian item pesanan">
-                            @foreach($selectedOrder->items as $item)
-                                <li wire:key="cashier-detail-item-{{ $selectedOrder->id }}-{{ $item->id }}" class="flex items-start justify-between gap-3 py-3 text-sm">
-                                    <div class="min-w-0 flex-1">
-                                        <p class="break-words font-semibold">{{ $item->product?->name ?? 'Produk tidak tersedia' }}</p>
-                                        <p class="mt-0.5 text-xs tabular-nums text-pos-muted">
-                                            {{ $item->quantity }} × <x-cashier-money :hundredths="ProductAvailability::hundredths($item->unit_price)" />
-                                        </p>
-                                        @if(filled($item->notes))
-                                            <p class="mt-1 break-words text-xs text-pos-muted"><span class="font-semibold">Catatan:</span> {{ $item->notes }}</p>
+                                <dt class="text-[11px] font-bold tracking-wide text-pos-muted uppercase">Nomor pesanan & kontak</dt>
+                                <dd class="mt-1 space-y-1 rounded-xl border border-pos-border bg-pos-canvas px-3.5 py-2.5 text-xs">
+                                    <p class="break-all font-semibold text-pos-ink">{{ $selectedOrder->order_number }}</p>
+                                    <p class="text-pos-muted">
+                                        Dipesan <time datetime="{{ $selectedOrder->created_at->toIso8601String() }}" class="tabular-nums">{{ $selectedOrderedAt->translatedFormat('d M Y H:i') }}</time>
+                                        @if(filled($selectedOrder->customer_phone))
+                                            <span>· Telp {{ $selectedOrder->customer_phone }}</span>
                                         @endif
-                                    </div>
-                                    <span class="shrink-0 font-semibold tabular-nums">
-                                        <x-cashier-money :hundredths="ProductAvailability::hundredths($item->subtotal)" />
-                                    </span>
-                                </li>
-                            @endforeach
-                        </ul>
+                                    </p>
+                                </dd>
+                            </div>
+
+                            @if($selectedOrder->status !== 'awaiting_payment')
+                                <div class="rounded-xl border border-pos-border bg-pos-soft/60 px-3.5 py-3">
+                                    <dt class="sr-only">Status pesanan</dt>
+                                    <dd><x-cashier-order-status :order="$selectedOrder" /></dd>
+                                </div>
+                            @endif
+                        </dl>
+
+                        <div class="space-y-3 border-t border-pos-border pt-4">
+                            <div class="flex items-center justify-between gap-2">
+                                <h3 class="text-sm font-bold">Rincian harga</h3>
+                                <span class="text-xs font-medium tabular-nums text-pos-muted">{{ $selectedOrder->items->count() }} menu · {{ $selectedTotalUnits }} item</span>
+                            </div>
+
+                            <ul class="divide-y divide-pos-border rounded-xl border border-pos-border bg-pos-canvas/50 px-3.5" aria-label="Rincian item pesanan">
+                                @foreach($selectedOrder->items as $item)
+                                    <li wire:key="cashier-detail-item-{{ $selectedOrder->id }}-{{ $item->id }}" class="flex items-start justify-between gap-3 py-3 text-sm">
+                                        <div class="min-w-0 flex-1">
+                                            <p class="break-words font-semibold">{{ $item->product?->name ?? 'Produk tidak tersedia' }}</p>
+                                            <p class="mt-0.5 text-xs tabular-nums text-pos-muted">
+                                                {{ $item->quantity }} × <x-cashier-money :hundredths="ProductAvailability::hundredths($item->unit_price)" />
+                                            </p>
+                                            @if(filled($item->notes))
+                                                <p class="mt-1 break-words text-xs text-pos-muted"><span class="font-semibold">Catatan:</span> {{ $item->notes }}</p>
+                                            @endif
+                                        </div>
+                                        <span class="shrink-0 font-semibold tabular-nums">
+                                            <x-cashier-money :hundredths="ProductAvailability::hundredths($item->subtotal)" />
+                                        </span>
+                                    </li>
+                                @endforeach
+                            </ul>
+                        </div>
                     </div>
-                </div>
-            @else
-                <div class="flex min-h-60 h-full flex-col items-center justify-center py-8 text-center">
-                    <div class="mb-3 flex size-12 items-center justify-center rounded-2xl bg-pos-soft text-pos-muted">
-                        <flux:icon.banknotes class="size-6" />
+                @else
+                    <div class="flex min-h-60 h-full flex-col items-center justify-center py-8 text-center">
+                        <div class="mb-3 flex size-12 items-center justify-center rounded-2xl bg-pos-soft text-pos-muted">
+                            <flux:icon.banknotes class="size-6" />
+                        </div>
+                        <h3 class="text-sm font-bold">Belum ada pesanan dipilih</h3>
+                        <p class="mt-1.5 max-w-xs text-xs leading-relaxed text-pos-muted">Pilih salah satu pesanan aktif di sebelah kiri untuk melihat rincian harga dan mencatat pembayaran tunai.</p>
                     </div>
-                    <h3 class="text-sm font-bold">Belum ada pesanan dipilih</h3>
-                    <p class="mt-1.5 max-w-xs text-xs leading-relaxed text-pos-muted">Pilih salah satu pesanan aktif di sebelah kiri untuk melihat rincian harga dan mencatat pembayaran tunai.</p>
-                </div>
-            @endif
+                @endif
+            </div>
+
+            <div x-cloak x-show="ready" class="h-full">
+                <template x-if="selectedOrder">
+                    <div class="space-y-5">
+                        <dl class="space-y-3">
+                            <div class="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-3">
+                                <div>
+                                    <dt class="text-[11px] font-bold tracking-wide text-pos-muted uppercase">No. meja</dt>
+                                    <dd class="mt-1 rounded-xl border border-pos-border bg-pos-canvas px-3 py-2.5 text-sm font-bold tabular-nums" x-text="selectedOrder.tableDisplay"></dd>
+                                </div>
+                                <div class="min-w-0">
+                                    <dt class="text-[11px] font-bold tracking-wide text-pos-muted uppercase">Nama pelanggan</dt>
+                                    <dd class="mt-1 break-words rounded-xl border border-pos-border bg-pos-canvas px-3 py-2.5 text-sm font-semibold" x-text="selectedOrder.customerName"></dd>
+                                </div>
+                            </div>
+
+                            <div>
+                                <dt class="text-[11px] font-bold tracking-wide text-pos-muted uppercase">Nomor pesanan & kontak</dt>
+                                <dd class="mt-1 space-y-1 rounded-xl border border-pos-border bg-pos-canvas px-3.5 py-2.5 text-xs">
+                                    <p class="break-all font-semibold text-pos-ink" x-text="selectedOrder.orderNumber"></p>
+                                    <p class="text-pos-muted">
+                                        Dipesan <time x-bind:datetime="selectedOrder.orderedAtIso" class="tabular-nums" x-text="selectedOrder.orderedAtText"></time>
+                                        <template x-if="selectedOrder.customerPhone">
+                                            <span x-text="'· Telp ' + selectedOrder.customerPhone"></span>
+                                        </template>
+                                    </p>
+                                </dd>
+                            </div>
+
+                            <template x-if="selectedOrder.status !== 'awaiting_payment'">
+                                <div class="rounded-xl border border-pos-border bg-pos-soft/60 px-3.5 py-3">
+                                    <dt class="sr-only">Status pesanan</dt>
+                                    <dd>
+                                        <div>
+                                            <p class="font-medium text-pos-link" x-text="selectedOrder.statusLabel"></p>
+                                        </div>
+                                    </dd>
+                                </div>
+                            </template>
+                        </dl>
+
+                        <div class="space-y-3 border-t border-pos-border pt-4">
+                            <div class="flex items-center justify-between gap-2">
+                                <h3 class="text-sm font-bold">Rincian harga</h3>
+                                <span class="text-xs font-medium tabular-nums text-pos-muted" x-text="selectedOrder.menuCount + ' menu · ' + selectedOrder.unitCount + ' item'"></span>
+                            </div>
+
+                            <ul class="divide-y divide-pos-border rounded-xl border border-pos-border bg-pos-canvas/50 px-3.5" aria-label="Rincian item pesanan">
+                                <template x-for="item in selectedOrder.items" :key="item.id">
+                                    <li class="flex items-start justify-between gap-3 py-3 text-sm">
+                                        <div class="min-w-0 flex-1">
+                                            <p class="break-words font-semibold" x-text="item.name"></p>
+                                            <p class="mt-0.5 text-xs tabular-nums text-pos-muted" x-text="item.quantity + ' × ' + item.unitPriceText"></p>
+                                            <template x-if="item.notes">
+                                                <p class="mt-1 break-words text-xs text-pos-muted"><span class="font-semibold">Catatan:</span> <span x-text="item.notes"></span></p>
+                                            </template>
+                                        </div>
+                                        <span class="shrink-0 font-semibold tabular-nums" x-text="item.subtotalText"></span>
+                                    </li>
+                                </template>
+                            </ul>
+                        </div>
+                    </div>
+                </template>
+                <template x-if="!selectedOrder">
+                    <div class="flex min-h-60 h-full flex-col items-center justify-center py-8 text-center">
+                        <div class="mb-3 flex size-12 items-center justify-center rounded-2xl bg-pos-soft text-pos-muted">
+                            <flux:icon.banknotes class="size-6" />
+                        </div>
+                        <h3 class="text-sm font-bold">Belum ada pesanan dipilih</h3>
+                        <p class="mt-1.5 max-w-xs text-xs leading-relaxed text-pos-muted">Pilih salah satu pesanan aktif di sebelah kiri untuk melihat rincian harga dan mencatat pembayaran tunai.</p>
+                    </div>
+                </template>
+            </div>
         </div>
 
         <div class="shrink-0 space-y-3.5 border-t border-pos-border bg-pos-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6">
+            @php
+                $initialSelectedTotal = $this->formatCashierMoney($selectedOrder ? ProductAvailability::hundredths($selectedOrder->total_amount) : 0);
+                $initialHelperText = ! $selectedOrder
+                    ? 'Pilih pesanan berstatus siap bayar untuk mencatat pembayaran tunai.'
+                    : ($selectedOrderCanPay
+                        ? 'Pesanan telah disajikan. Pastikan uang tunai diterima sebelum konfirmasi.'
+                        : ($selectedOrder->has_cash_payment && $selectedOrder->status === 'awaiting_payment'
+                            ? 'Pembayaran tunai sudah dicatat dan sedang diproses.'
+                            : 'Tidak ada tindakan kasir saat ini. Pembayaran dibuka setelah pesanan disajikan pramusaji.'));
+            @endphp
             <div class="flex flex-wrap items-baseline justify-between gap-2">
                 <span class="text-lg font-bold">Total</span>
-                <span class="break-words text-xl font-bold tabular-nums text-pos-link" data-test="cashier-selected-total">
+                <span class="break-words text-xl font-bold tabular-nums text-pos-link" data-test="cashier-selected-total" x-text="ready ? (selectedOrder ? selectedOrder.totalText : zeroMoneyText) : @js($initialSelectedTotal)">
                     <x-cashier-money :hundredths="$selectedOrder ? ProductAvailability::hundredths($selectedOrder->total_amount) : 0" />
                 </span>
             </div>
 
-            <p class="text-xs leading-relaxed text-pos-muted">
-                @if(! $selectedOrder)
-                    Pilih pesanan berstatus siap bayar untuk mencatat pembayaran tunai.
-                @elseif($selectedOrderCanPay)
-                    Pesanan telah disajikan. Pastikan uang tunai diterima sebelum konfirmasi.
-                @elseif($selectedOrder->has_cash_payment && $selectedOrder->status === 'awaiting_payment')
-                    Pembayaran tunai sudah dicatat dan sedang diproses.
-                @else
-                    Tidak ada tindakan kasir saat ini. Pembayaran dibuka setelah pesanan disajikan pramusaji.
-                @endif
+            <p class="text-xs leading-relaxed text-pos-muted" x-text="ready ? footerHelperText : @js($initialHelperText)">
+                {{ $initialHelperText }}
             </p>
 
-            @if($selectedOrder && $selectedOrderCanPay)
+            <div x-show="!ready">
+                @if($selectedOrder && $selectedOrderCanPay)
+                    <flux:button
+                        type="button"
+                        variant="primary"
+                        icon="banknotes"
+                        icon:variant="outline"
+                        icon:class="size-5 shrink-0"
+                        wire:click="openPayment({{ $selectedOrder->id }})"
+                        wire:loading.attr="disabled"
+                        wire:target="openPayment,pay"
+                        data-cashier-open="pay-{{ $selectedOrder->id }}"
+                        wire:key="cashier-pay-panel-{{ $selectedOrder->id }}-ready"
+                        class="min-h-12 w-full whitespace-normal font-semibold"
+                        aria-label="Catat tunai {{ $selectedOrder->order_number }}"
+                    >
+                        <span wire:loading.remove wire:target="openPayment({{ $selectedOrder->id }})">Catat tunai</span>
+                        <span wire:loading wire:target="openPayment({{ $selectedOrder->id }})">Membuka konfirmasi…</span>
+                    </flux:button>
+                @else
+                    <flux:button
+                        type="button"
+                        variant="primary"
+                        icon="banknotes"
+                        icon:variant="outline"
+                        icon:class="size-5 shrink-0"
+                        disabled
+                        wire:key="cashier-pay-panel-{{ $selectedOrder?->id ?? 'none' }}-blocked"
+                        class="min-h-12 w-full whitespace-normal font-semibold"
+                    >
+                        Catat tunai
+                    </flux:button>
+                @endif
+            </div>
+
+            <div x-cloak x-show="ready">
                 <flux:button
                     type="button"
                     variant="primary"
                     icon="banknotes"
                     icon:variant="outline"
                     icon:class="size-5 shrink-0"
-                    wire:click="openPayment({{ $selectedOrder->id }})"
+                    x-on:click="if (selectedOrder && selectedOrder.canPay) { $wire.openPayment(selectedOrder.id) }"
+                    x-bind:disabled="!selectedOrder || !selectedOrder.canPay"
+                    x-bind:data-cashier-open="selectedOrder ? ('pay-' + selectedOrder.id) : null"
+                    x-bind:aria-label="selectedOrder && selectedOrder.canPay ? ('Catat tunai ' + selectedOrder.orderNumber) : 'Catat tunai'"
                     wire:loading.attr="disabled"
                     wire:target="openPayment,pay"
-                    data-cashier-open="pay-{{ $selectedOrder->id }}"
-                    wire:key="cashier-pay-panel-{{ $selectedOrder->id }}-ready"
-                    class="min-h-12 w-full whitespace-normal font-semibold"
-                    aria-label="Catat tunai {{ $selectedOrder->order_number }}"
-                >
-                    <span wire:loading.remove wire:target="openPayment({{ $selectedOrder->id }})">Catat tunai</span>
-                    <span wire:loading wire:target="openPayment({{ $selectedOrder->id }})">Membuka konfirmasi…</span>
-                </flux:button>
-            @else
-                <flux:button
-                    type="button"
-                    variant="primary"
-                    icon="banknotes"
-                    icon:variant="outline"
-                    icon:class="size-5 shrink-0"
-                    disabled
-                    wire:key="cashier-pay-panel-{{ $selectedOrder?->id ?? 'none' }}-blocked"
                     class="min-h-12 w-full whitespace-normal font-semibold"
                 >
-                    Catat tunai
+                    <span wire:loading.remove wire:target="openPayment">Catat tunai</span>
+                    <span wire:loading wire:target="openPayment">Membuka konfirmasi…</span>
                 </flux:button>
-            @endif
+            </div>
         </div>
     </aside>
 

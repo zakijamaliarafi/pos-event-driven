@@ -383,19 +383,30 @@ new class extends Component
         </section>
 
         <flux:modal name="ingredient-editor" data-ingredient-editor wire:model.self="showIngredientModal" :closable="false" :dismissible="false" :escapable="false" class="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-2xl overflow-hidden rounded-2xl border border-pos-border bg-pos-surface! !p-0 text-pos-ink dark:bg-pos-surface!">
-            <form wire:submit="saveIngredient" class="flex max-h-[calc(100dvh-2rem)] flex-col">
+            @php
+                $ingredientClientPayload = [
+                    'originalDraft' => $originalIngredientDraft,
+                    'showDiscardConfirm' => $showIngredientDiscardConfirmation,
+                ];
+            @endphp
+            <form x-data="ingredientEditorApp()" x-on:submit.prevent="submitIngredient()" class="flex max-h-[calc(100dvh-2rem)] flex-col">
+                <script type="application/json" x-ref="ingredientPayload" data-payload-hash="{{ md5(json_encode($ingredientClientPayload)) }}">@json($ingredientClientPayload)</script>
                 <div class="flex shrink-0 items-start justify-between gap-3 border-b border-pos-border px-5 py-5 sm:px-6">
                     <div><flux:heading id="ingredient-editor-heading" size="xl" level="2" class="text-pos-ink">{{ $ingredientId ? 'Ubah bahan' : 'Tambah bahan' }}</flux:heading><p id="ingredient-editor-description" class="mt-1 text-sm text-pos-muted">Isi identitas bahan dan jumlah stok total dalam satuan yang sama.</p></div>
-                    <flux:button type="button" wire:click="requestIngredientClose" wire:loading.attr="disabled" wire:target="saveIngredient" variant="ghost" icon="x-mark" square aria-label="Tutup editor bahan" />
+                    <flux:button type="button" data-ingredient-close-trigger x-on:click="requestClose()" wire:loading.attr="disabled" wire:target="saveIngredient" variant="ghost" icon="x-mark" square aria-label="Tutup editor bahan" />
                 </div>
                 <div class="min-h-0 space-y-5 overflow-y-auto p-5 sm:p-6">
                     @error('ingredientForm')<div role="alert" class="rounded-xl border border-pos-danger-border bg-pos-danger-soft p-4 text-sm text-pos-danger">{{ $message }}</div>@enderror
-                    @if($showIngredientDiscardConfirmation)
-                        <div data-ingredient-confirmation role="alert" class="space-y-3 rounded-xl border border-pos-danger-border bg-pos-danger-soft p-4">
-                            <p class="font-semibold">Buang perubahan yang belum disimpan?</p><p class="text-sm">Perubahan di editor belum diterapkan ke bahan atau stok.</p>
-                            <div class="flex flex-wrap gap-2"><flux:button type="button" wire:click="continueIngredientEditing">Lanjutkan mengedit</flux:button><flux:button type="button" wire:click="discardIngredientChanges" variant="danger">Buang perubahan</flux:button></div>
-                        </div>
-                    @endif
+                    <div
+                        @if(! $showIngredientDiscardConfirmation) x-cloak @endif
+                        x-show="ready ? showDiscardConfirm : {{ $showIngredientDiscardConfirmation ? 'true' : 'false' }}"
+                        data-ingredient-confirmation
+                        role="alert"
+                        class="space-y-3 rounded-xl border border-pos-danger-border bg-pos-danger-soft p-4"
+                    >
+                        <p class="font-semibold">Buang perubahan yang belum disimpan?</p><p class="text-sm">Perubahan di editor belum diterapkan ke bahan atau stok.</p>
+                        <div class="flex flex-wrap gap-2"><flux:button type="button" x-on:click="continueEditing()">Lanjutkan mengedit</flux:button><flux:button type="button" x-on:click="discardChanges()" variant="danger">Buang perubahan</flux:button></div>
+                    </div>
                     <flux:input wire:model="ingredientName" label="Nama bahan" maxlength="255" autofocus />
                     <flux:input wire:model="ingredientUnit" label="Satuan" placeholder="Misalnya g, ml, atau pcs" maxlength="50" description="Gunakan satuan yang sama dengan kebutuhan bahan pada resep. Satuan tidak dikonversi otomatis." />
                     @if($editingIngredient)
@@ -410,8 +421,8 @@ new class extends Component
                     </div>
                 </div>
                 <div class="flex shrink-0 flex-wrap justify-end gap-3 border-t border-pos-border bg-pos-soft px-5 py-5 sm:px-6">
-                    <flux:button type="button" wire:click="requestIngredientClose" wire:loading.attr="disabled" wire:target="saveIngredient">Batal</flux:button>
-                    <flux:button wire:key="ingredient-save-{{ $showIngredientDiscardConfirmation ? 'confirming' : 'editing' }}" type="submit" variant="primary" :disabled="$showIngredientDiscardConfirmation" wire:loading.attr="disabled" wire:target="saveIngredient"><span wire:loading.remove wire:target="saveIngredient">{{ $ingredientId ? 'Simpan perubahan' : 'Tambah bahan' }}</span><span wire:loading wire:target="saveIngredient">Menyimpan...</span></flux:button>
+                    <flux:button type="button" x-on:click="requestClose()" wire:loading.attr="disabled" wire:target="saveIngredient">Batal</flux:button>
+                    <flux:button wire:key="ingredient-save-{{ $showIngredientDiscardConfirmation ? 'confirming' : 'editing' }}" type="submit" variant="primary" :disabled="$showIngredientDiscardConfirmation" x-bind:disabled="ready ? showDiscardConfirm : {{ $showIngredientDiscardConfirmation ? 'true' : 'false' }}" wire:loading.attr="disabled" wire:target="saveIngredient"><span wire:loading.remove wire:target="saveIngredient">{{ $ingredientId ? 'Simpan perubahan' : 'Tambah bahan' }}</span><span wire:loading wire:target="saveIngredient">Menyimpan...</span></flux:button>
                 </div>
             </form>
         </flux:modal>

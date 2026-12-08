@@ -276,21 +276,38 @@ new class extends Component
             </div>
         </section>
         <flux:modal name="category-form" data-category-editor wire:model.self="showCategoryModal" :closable="false" :dismissible="false" :escapable="false" class="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-lg overflow-hidden rounded-2xl border border-pos-border bg-pos-surface! !p-0 text-pos-ink dark:bg-pos-surface!">
-            <form wire:submit="saveCategory" novalidate class="flex max-h-[calc(100dvh-2rem)] flex-col">
+            @php
+                $categoryClientPayload = [
+                    'originalDraft' => $originalCategoryDraft,
+                    'showDiscardConfirm' => $showCategoryDiscardConfirmation,
+                ];
+            @endphp
+            <form x-data="categoryEditorApp()" x-on:submit.prevent="submitCategory()" novalidate class="flex max-h-[calc(100dvh-2rem)] flex-col">
+                <script type="application/json" x-ref="categoryPayload" data-payload-hash="{{ md5(json_encode($categoryClientPayload)) }}">@json($categoryClientPayload)</script>
                 <div class="flex shrink-0 items-start justify-between gap-3 border-b border-pos-border p-5">
                     <div><flux:heading id="category-editor-heading" size="xl" level="2">{{ $categoryId ? 'Ubah kategori' : 'Tambah kategori' }}</flux:heading><p id="category-editor-description" class="mt-1 text-sm text-pos-muted">Slug dibuat otomatis dari nama kategori.</p></div>
-                    <flux:button type="button" wire:click="requestCategoryClose" wire:loading.attr="disabled" :disabled="$showCategoryDiscardConfirmation" variant="ghost" icon="x-mark" square aria-label="Tutup formulir kategori" class="min-h-11 min-w-11" />
+                    <flux:button type="button" data-category-close-trigger x-on:click="requestClose()" wire:loading.attr="disabled" wire:target="saveCategory" :disabled="$showCategoryDiscardConfirmation" x-bind:disabled="ready ? showDiscardConfirm : {{ $showCategoryDiscardConfirmation ? 'true' : 'false' }}" variant="ghost" icon="x-mark" square aria-label="Tutup formulir kategori" class="min-h-11 min-w-11" />
                 </div>
                 <div class="min-h-0 space-y-5 overflow-y-auto p-5">
                     @error('categoryForm')<div role="alert" class="rounded-xl border border-pos-danger-border bg-pos-danger-soft p-4 text-sm text-pos-danger">{{ $message }}</div>@enderror
-                    @if($showCategoryDiscardConfirmation)
-                        <div data-category-confirmation role="alert" class="space-y-3 rounded-xl border border-pos-danger-border bg-pos-danger-soft p-4"><p class="font-semibold">Buang perubahan yang belum disimpan?</p><div class="flex flex-wrap gap-2"><flux:button type="button" wire:click="continueCategoryEditing" wire:loading.attr="disabled" class="min-h-11">Lanjutkan mengedit</flux:button><flux:button type="button" wire:click="discardCategoryChanges" wire:loading.attr="disabled" variant="danger" class="min-h-11">Buang perubahan</flux:button></div></div>
-                    @endif
-                    <flux:input wire:model="categoryName" label="Nama kategori" badge="Wajib" required autofocus maxlength="255" :disabled="$showCategoryDiscardConfirmation" wire:loading.attr="disabled" wire:target="saveCategory" />
+                    <div
+                        @if(! $showCategoryDiscardConfirmation) x-cloak @endif
+                        x-show="ready ? showDiscardConfirm : {{ $showCategoryDiscardConfirmation ? 'true' : 'false' }}"
+                        data-category-confirmation
+                        role="alert"
+                        class="space-y-3 rounded-xl border border-pos-danger-border bg-pos-danger-soft p-4"
+                    >
+                        <p class="font-semibold">Buang perubahan yang belum disimpan?</p>
+                        <div class="flex flex-wrap gap-2">
+                            <flux:button type="button" x-on:click="continueEditing()" class="min-h-11">Lanjutkan mengedit</flux:button>
+                            <flux:button type="button" x-on:click="discardChanges()" variant="danger" class="min-h-11">Buang perubahan</flux:button>
+                        </div>
+                    </div>
+                    <flux:input wire:model="categoryName" label="Nama kategori" badge="Wajib" required autofocus maxlength="255" :disabled="$showCategoryDiscardConfirmation" x-bind:disabled="ready ? showDiscardConfirm : {{ $showCategoryDiscardConfirmation ? 'true' : 'false' }}" wire:loading.attr="disabled" wire:target="saveCategory" />
                 </div>
                 <div class="flex shrink-0 flex-wrap justify-end gap-3 border-t border-pos-border bg-pos-soft p-5">
-                    <flux:button type="button" wire:click="requestCategoryClose" wire:loading.attr="disabled" :disabled="$showCategoryDiscardConfirmation" class="min-h-11">Batal</flux:button>
-                    <flux:button wire:key="category-save-{{ $showCategoryDiscardConfirmation ? 'blocked' : 'allowed' }}" type="submit" variant="primary" :disabled="$showCategoryDiscardConfirmation" wire:loading.attr="disabled" class="min-h-11"><span wire:loading.remove wire:target="saveCategory">Simpan kategori</span><span wire:loading wire:target="saveCategory">Menyimpan...</span></flux:button>
+                    <flux:button type="button" x-on:click="requestClose()" wire:loading.attr="disabled" wire:target="saveCategory" :disabled="$showCategoryDiscardConfirmation" x-bind:disabled="ready ? showDiscardConfirm : {{ $showCategoryDiscardConfirmation ? 'true' : 'false' }}" class="min-h-11">Batal</flux:button>
+                    <flux:button wire:key="category-save-{{ $showCategoryDiscardConfirmation ? 'blocked' : 'allowed' }}" type="submit" variant="primary" :disabled="$showCategoryDiscardConfirmation" x-bind:disabled="ready ? showDiscardConfirm : {{ $showCategoryDiscardConfirmation ? 'true' : 'false' }}" wire:loading.attr="disabled" wire:target="saveCategory" class="min-h-11"><span wire:loading.remove wire:target="saveCategory">Simpan kategori</span><span wire:loading wire:target="saveCategory">Menyimpan...</span></flux:button>
                 </div>
             </form>
         </flux:modal>

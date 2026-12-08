@@ -4,7 +4,7 @@
     $orderedAt = $order->created_at->timezone(config('app.timezone'));
     $readyAt = $order->updated_at->timezone(config('app.timezone'));
 @endphp
-<article wire:key="{{ $prefix }}-{{ $lane }}-{{ $order->id }}" aria-labelledby="{{ $prefix }}-title-{{ $order->id }}" class="min-w-0 rounded-2xl border border-pos-border bg-pos-surface p-4 shadow-sm sm:p-5">
+<article {{ $attributes->class('min-w-0 rounded-2xl border border-pos-border bg-pos-surface p-4 shadow-sm sm:p-5') }} wire:key="{{ $prefix }}-{{ $lane }}-{{ $order->id }}" aria-labelledby="{{ $prefix }}-title-{{ $order->id }}">
     <div class="flex flex-wrap items-start justify-between gap-2">
         <h3 id="{{ $prefix }}-title-{{ $order->id }}" class="text-lg font-bold sm:text-2xl">{{ $order->order_type === 'takeaway' ? __('orders.type.takeaway') : 'Meja '.$order->table_number }}</h3>
         <span class="max-w-full rounded-lg bg-pos-soft px-2.5 py-1 text-xs font-semibold text-pos-link">{{ $order->status === 'verifying' ? 'Verifikasi sedang diproses' : __('orders.status.'.$order->status) }}</span>

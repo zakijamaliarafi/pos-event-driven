@@ -188,9 +188,9 @@ test('recipe ingredient choices preserve the selection and exclude other selecte
     $document = new DOMDocument;
     @$document->loadHTML($page->html());
     $xpath = new DOMXPath($document);
-    $firstOptions = $xpath->query('//select[@*[name()="wire:model.live"]="recipeRows.'.$firstKey.'.inventory_item_id"]/option');
+    $firstOptions = $xpath->query('//select[@*[name()="wire:model"]="recipeRows.'.$firstKey.'.inventory_item_id"]/option');
     expect(array_map(fn ($option) => $option->getAttribute('value'), iterator_to_array($firstOptions)))->toBe(['', (string) $first->id]);
-    $secondOptions = $xpath->query('//select[@*[name()="wire:model.live"]="recipeRows.'.$secondKey.'.inventory_item_id"]/option');
+    $secondOptions = $xpath->query('//select[@*[name()="wire:model"]="recipeRows.'.$secondKey.'.inventory_item_id"]/option');
     expect(array_map(fn ($option) => $option->getAttribute('value'), iterator_to_array($secondOptions)))->not->toContain((string) $first->id);
 });
 

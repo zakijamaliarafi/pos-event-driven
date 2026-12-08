@@ -2,6 +2,276 @@ let customerTrigger = null;
 
 const afterRender = (callback) => requestAnimationFrame(() => requestAnimationFrame(callback));
 
+function registerCustomerAlpine() {
+    if (!window.Alpine) {
+        return;
+    }
+
+    window.Alpine.data('customerOrderApp', () => ({
+        ready: false,
+        catalog: {},
+        currency: 'Rp',
+        linkedTable: null,
+        clientMessage: '',
+        lastServerHash: '',
+        clearCartError: false,
+        messages: {
+            unavailable: 'Produk yang dipilih tidak tersedia.',
+            limitReached: 'Jumlah :name sudah mencapai batas maksimal (:limit).',
+            maxOrder: 'Maksimal 100 porsi per pesanan.',
+            maxAvailable: 'Maksimal :limit porsi tersedia.',
+        },
+
+        init() {
+            this.syncFromPayload(true);
+            this.ready = true;
+
+            if (this.$refs.catalogPayload) {
+                const observer = new MutationObserver(() => this.syncFromPayload(false));
+                observer.observe(this.$refs.catalogPayload, {
+                    attributes: true,
+                    childList: true,
+                    characterData: true,
+                    subtree: true,
+                });
+            }
+        },
+
+        syncFromPayload(initial = false) {
+            const el = this.$refs.catalogPayload;
+            if (!el) {
+                return;
+            }
+
+            const hash = el.dataset.payloadHash || '';
+            if (!initial && hash === this.lastServerHash) {
+                return;
+            }
+
+            this.lastServerHash = hash;
+
+            try {
+                const payload = JSON.parse(el.textContent || '{}');
+                this.catalog = payload.catalog || {};
+                this.currency = payload.currency || 'Rp';
+                this.linkedTable = payload.linkedTable ?? null;
+                if (payload.messages) {
+                    this.messages = { ...this.messages, ...payload.messages };
+                }
+                this.clientMessage = payload.serverMessage || '';
+                this.clearCartError = false;
+            } catch {
+                // Ignore malformed JSON during intermediate DOM morphs.
+            }
+        },
+
+        normalizedQuantities() {
+            const raw = this.$wire.quantities;
+            if (!raw || typeof raw !== 'object') {
+                return {};
+            }
+            if (Array.isArray(raw)) {
+                const map = {};
+                raw.forEach((value, index) => {
+                    if (value !== null && value !== undefined && index > 0) {
+                        map[String(index)] = value;
+                    }
+                });
+                return map;
+            }
+            return { ...raw };
+        },
+
+        validQty(value) {
+            if (typeof value === 'number') {
+                return Number.isInteger(value) && value >= 0 ? value : null;
+            }
+            if (typeof value === 'string' && /^\d+$/.test(value)) {
+                const parsed = Number(value);
+                return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+            }
+            return null;
+        },
+
+        qty(productId) {
+            const map = this.normalizedQuantities();
+            const key = String(productId);
+            if (!(key in map)) {
+                return 0;
+            }
+            return this.validQty(map[key]) ?? 0;
+        },
+
+        productLimit(productId, fallback = 0) {
+            const item = this.catalog[String(productId)];
+            return item ? item.limit : fallback;
+        },
+
+        limitNotice(productId, fallback = 0) {
+            const limit = this.productLimit(productId, fallback);
+            if (limit <= 0) {
+                return '';
+            }
+            return limit >= 100
+                ? this.messages.maxOrder
+                : this.messages.maxAvailable.replace(':limit', String(limit));
+        },
+
+        increment(productId) {
+            const key = String(productId);
+            const map = this.normalizedQuantities();
+            const current = key in map ? this.validQty(map[key]) : 0;
+
+            if (current === null) {
+                return;
+            }
+
+            const item = this.catalog[key];
+            const limit = item ? item.limit : 0;
+
+            if (current < limit) {
+                map[key] = current + 1;
+                this.$wire.quantities = map;
+                this.clientMessage = '';
+                this.clearCartError = true;
+                return;
+            }
+
+            this.clientMessage = limit === 0
+                ? this.messages.unavailable
+                : this.messages.limitReached
+                    .replace(':name', item?.name ?? '')
+                    .replace(':limit', String(limit));
+        },
+
+        decrement(productId) {
+            const key = String(productId);
+            const map = this.normalizedQuantities();
+            const current = key in map ? this.validQty(map[key]) : 0;
+
+            if (current !== null && current > 1) {
+                map[key] = current - 1;
+            } else {
+                delete map[key];
+            }
+
+            this.$wire.quantities = Object.keys(map).length > 0 ? map : [];
+            this.clientMessage = '';
+            this.clearCartError = true;
+        },
+
+        remove(key) {
+            const map = this.normalizedQuantities();
+            delete map[String(key)];
+            this.$wire.quantities = Object.keys(map).length > 0 ? map : [];
+            this.clientMessage = '';
+            this.clearCartError = true;
+        },
+
+        setCategory(categoryId) {
+            this.$wire.categoryId = String(categoryId);
+        },
+
+        resetFilters() {
+            this.$wire.search = '';
+            this.$wire.categoryId = '';
+        },
+
+        matchesProduct(categoryId, lowerName) {
+            const activeCategory = String(this.$wire.categoryId ?? '');
+            if (activeCategory !== '' && activeCategory !== String(categoryId)) {
+                return false;
+            }
+
+            const needle = String(this.$wire.search ?? '').trim().toLowerCase();
+            return needle === '' || lowerName.includes(needle);
+        },
+
+        get visibleProductCount() {
+            const items = Object.values(this.catalog);
+            if (items.length === 0) {
+                return 0;
+            }
+
+            return items.filter((item) => item.available && this.matchesProduct(item.categoryId, String(item.name || '').toLowerCase())).length;
+        },
+
+        formatMoney(amount) {
+            return Math.round(amount).toLocaleString('en-US');
+        },
+
+        invalidRowNotice(row) {
+            if (row.limit === 0) {
+                return 'Produk ini tidak tersedia. Hapus dari keranjang.';
+            }
+            return `Jumlah tidak valid atau melebihi ketersediaan. Tersedia: ${row.limit}. Kurangi atau hapus pilihan ini.`;
+        },
+
+        get cartRows() {
+            const map = this.normalizedQuantities();
+            const rows = [];
+
+            for (const [id, rawValue] of Object.entries(map)) {
+                const parsed = this.validQty(rawValue);
+                if (parsed === 0) {
+                    continue;
+                }
+
+                const isPositiveInt = /^\d+$/.test(id) && Number(id) > 0;
+                const product = isPositiveInt ? (this.catalog[id] ?? null) : null;
+                const limit = product ? product.limit : 0;
+                const price = product ? product.price : 0;
+                const quantity = parsed ?? 0;
+                const subtotal = price * Math.min(quantity, 100);
+
+                rows.push({
+                    key: String(id),
+                    productId: product ? product.id : null,
+                    hasProduct: Boolean(product),
+                    imageUrl: product?.imageUrl ?? null,
+                    name: product?.name ?? 'Produk tidak tersedia',
+                    quantity,
+                    limit,
+                    price,
+                    priceText: `${this.currency} ${this.formatMoney(price / 100)} / produk`,
+                    subtotal,
+                    subtotalText: `${this.currency} ${this.formatMoney(subtotal / 100)}`,
+                    invalid: parsed === null || parsed > limit,
+                });
+            }
+
+            return rows;
+        },
+
+        get cartQuantity() {
+            return this.cartRows.reduce((sum, row) => sum + row.quantity, 0);
+        },
+
+        get cartTotal() {
+            return this.cartRows.reduce((sum, row) => sum + row.subtotal, 0);
+        },
+
+        get cartTotalText() {
+            return `${this.currency} ${this.formatMoney(this.cartTotal / 100)}`;
+        },
+
+        get cartBlocked() {
+            return this.cartRows.length === 0 || this.cartRows.some((row) => row.invalid);
+        },
+
+        get tableBadgeText() {
+            if (this.linkedTable !== null) {
+                return `Meja ${this.linkedTable}`;
+            }
+            const table = String(this.$wire.tableNumber ?? '').trim();
+            return table !== '' ? `Meja ${table}` : 'Pilih meja';
+        },
+    }));
+}
+
+registerCustomerAlpine();
+document.addEventListener('alpine:init', registerCustomerAlpine);
+
 function labelCustomerDialogs() {
     document.querySelector('[data-customer-cart] dialog')?.setAttribute('aria-labelledby', 'mobile-cart-heading');
     document.querySelector('[data-customer-tracking] dialog')?.setAttribute('aria-labelledby', 'customer-tracking-heading');

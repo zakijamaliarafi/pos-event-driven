@@ -209,7 +209,24 @@ new class extends Component {
 };
 ?>
 
-<div class="min-h-screen bg-pos-canvas text-pos-ink" data-waiter-page>
+<div class="min-h-screen bg-pos-canvas text-pos-ink" x-data="waiterWorkspace(@js($queue), @js($search))" data-waiter-page>
+    @php
+        $waiterClientPayload = [
+            'counts' => [
+                'ready' => $lanes['ready']['count'],
+                'awaiting_verification' => $lanes['awaiting_verification']['count'],
+            ],
+            'lanes' => collect($lanes)->map(fn (array $lane) => $lane['orders']->map(fn (Order $order): array => [
+                'id' => $order->id,
+                'fields' => [
+                    mb_strtolower((string) ($order->table_number ?? '')),
+                    mb_strtolower((string) ($order->customer_name ?? '')),
+                    mb_strtolower((string) $order->order_number),
+                ],
+            ])->values()->all())->all(),
+        ];
+    @endphp
+    <script type="application/json" x-ref="waiterPayload" data-payload-hash="{{ md5(json_encode($waiterClientPayload)) }}">@json($waiterClientPayload)</script>
     <x-pos-nav :show-navigation="false" />
     <main class="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
         <div class="space-y-2">
@@ -218,39 +235,64 @@ new class extends Component {
                 <p class="inline-block rounded-full border border-pos-border bg-pos-soft px-2.5 py-0.5 text-xs font-semibold tabular-nums sm:px-3 sm:py-1 sm:text-sm" data-test="waiter-active-count">{{ $activeCount }} pesanan aktif</p>
             </div>
             <div class="flex flex-wrap items-end gap-3">
-                <div class="min-w-0 flex-1"><flux:input id="waiter-search" wire:model.live.debounce.300ms="search" placeholder="Meja, nama pelanggan, atau nomor pesanan" maxlength="255" class:input="min-h-11 text-xs! sm:text-sm!" /></div>
-                @if($hasSearch)<flux:button wire:click="clearSearch" data-waiter-clear class="min-h-11 text-xs! sm:text-sm!">Hapus pencarian</flux:button>@endif
+                <div class="min-w-0 flex-1"><flux:input id="waiter-search" x-model="clientSearch" placeholder="Meja, nama pelanggan, atau nomor pesanan" maxlength="255" class:input="min-h-11 text-xs! sm:text-sm!" /></div>
+                <div @if(! $hasSearch) x-cloak @endif x-show="ready ? hasActiveSearch : {{ $hasSearch ? 'true' : 'false' }}">
+                    <flux:button type="button" x-on:click="clearSearch()" data-waiter-clear class="min-h-11 text-xs! sm:text-sm!">Hapus pencarian</flux:button>
+                </div>
             </div>
         </div>
         <div role="status" aria-live="polite" aria-atomic="true" class="text-xs font-medium text-pos-link sm:text-sm">{{ $message }}</div>
-        <p wire:loading.delay wire:target="search,clearSearch,refreshOrders" role="status" class="text-xs text-pos-muted sm:text-sm">Memuat antrean…</p>
+        <p wire:loading.delay wire:target="refreshOrders" role="status" class="text-xs text-pos-muted sm:text-sm">Memuat antrean…</p>
         <div class="grid grid-cols-2 gap-2 lg:hidden" role="group" aria-label="Pilih antrean" data-waiter-queues>
             @foreach($lanes as $status => $lane)
-                <button type="button" wire:key="waiter-queue-{{ $status }}" wire:click="selectQueue('{{ $status }}')" wire:loading.attr="disabled" wire:target="selectQueue" aria-pressed="{{ $queue === $status ? 'true' : 'false' }}" aria-controls="waiter-lane-{{ $status }}" data-waiter-queue="{{ $status }}" class="min-h-12 min-w-0 rounded-xl border px-2.5 py-2.5 text-xs font-semibold sm:px-3 sm:py-3 sm:text-sm {{ $queue === $status ? 'border-pos-action bg-pos-action text-pos-action-foreground' : 'border-pos-border bg-pos-surface hover:bg-pos-soft' }}">
+                <button
+                    type="button"
+                    wire:key="waiter-queue-{{ $status }}"
+                    x-on:click="selectQueue('{{ $status }}')"
+                    aria-pressed="{{ $queue === $status ? 'true' : 'false' }}"
+                    x-bind:aria-pressed="(ready ? activeQueue : '{{ $queue }}') === '{{ $status }}' ? 'true' : 'false'"
+                    aria-controls="waiter-lane-{{ $status }}"
+                    data-waiter-queue="{{ $status }}"
+                    class="min-h-12 min-w-0 rounded-xl border px-2.5 py-2.5 text-xs font-semibold sm:px-3 sm:py-3 sm:text-sm {{ $queue === $status ? 'border-pos-action bg-pos-action text-pos-action-foreground' : 'border-pos-border bg-pos-surface hover:bg-pos-soft' }}"
+                    x-bind:class="(ready ? activeQueue : '{{ $queue }}') === '{{ $status }}' ? 'border-pos-action bg-pos-action text-pos-action-foreground' : 'border-pos-border bg-pos-surface hover:bg-pos-soft'"
+                >
                     {{ $lane['title'] }} <span class="ml-1 tabular-nums">({{ $lane['count'] }})</span>
                 </button>
             @endforeach
         </div>
-        <div class="grid gap-6 lg:grid-cols-2" wire:loading.attr="aria-busy" wire:target="search,clearSearch,refreshOrders">
+        <div class="grid gap-6 lg:grid-cols-2" wire:loading.attr="aria-busy" wire:target="refreshOrders">
             @foreach($lanes as $status => $lane)
-                <section id="waiter-lane-{{ $status }}" wire:key="waiter-lane-{{ $status }}" aria-labelledby="waiter-heading-{{ $status }}" class="min-w-0 {{ $queue === $status ? 'block' : 'hidden' }} lg:block">
-                    <div class="mb-4 {{ $hasSearch ? 'flex' : 'hidden lg:flex' }} flex-wrap items-center justify-between gap-2 rounded-xl border border-pos-border bg-pos-soft p-4" data-waiter-lane-header="{{ $status }}">
+                <section
+                    id="waiter-lane-{{ $status }}"
+                    wire:key="waiter-lane-{{ $status }}"
+                    aria-labelledby="waiter-heading-{{ $status }}"
+                    class="min-w-0 {{ $queue === $status ? 'block' : 'hidden' }} lg:block"
+                    x-bind:class="(ready ? activeQueue : '{{ $queue }}') === '{{ $status }}' ? 'block' : 'hidden'"
+                >
+                    <div class="mb-4 {{ $hasSearch ? 'flex' : 'hidden lg:flex' }} flex-wrap items-center justify-between gap-2 rounded-xl border border-pos-border bg-pos-soft p-4" data-waiter-lane-header="{{ $status }}" x-bind:class="(ready ? hasActiveSearch : {{ $hasSearch ? 'true' : 'false' }}) ? 'flex' : 'hidden lg:flex'">
                         <h2 id="waiter-heading-{{ $status }}" tabindex="-1" class="text-base font-bold sm:text-lg">{{ $lane['title'] }}</h2>
-                        <p class="text-xs tabular-nums sm:text-sm">{{ $hasSearch ? $lane['orders']->count().' dari '.$lane['count'] : $lane['count'] }} pesanan</p>
+                        <p class="text-xs tabular-nums sm:text-sm" x-text="ready ? laneSummaryText('{{ $status }}', {{ $lane['count'] }}) : @js(($hasSearch ? $lane['orders']->count().' dari '.$lane['count'] : $lane['count']).' pesanan')">{{ $hasSearch ? $lane['orders']->count().' dari '.$lane['count'] : $lane['count'] }} pesanan</p>
                     </div>
                     <div class="space-y-4">
-                        @forelse($lane['orders'] as $order)
-                            <x-waiter-order-card :order="$order" :lane="$status" />
-                        @empty
+                        @foreach($lane['orders'] as $order)
+                            <x-waiter-order-card :order="$order" :lane="$status" x-show="!ready || matchesOrder('{{ $status }}', {{ $order->id }})" />
+                        @endforeach
+
+                        @if($lane['orders']->isEmpty())
                             <div class="space-y-3 rounded-xl border border-dashed border-pos-border-strong bg-pos-surface p-4 text-xs text-pos-muted sm:p-5 sm:text-sm">
                                 @if($lane['count'] > 0 && $hasSearch)
                                     <p>Pesanan tidak ditemukan dalam antrean ini. Coba meja, nama, atau nomor pesanan lain.</p>
-                                    <flux:button wire:click="clearSearch" data-waiter-clear class="min-h-11 text-xs! sm:text-sm!">Hapus pencarian</flux:button>
+                                    <flux:button type="button" x-on:click="clearSearch()" data-waiter-clear class="min-h-11 text-xs! sm:text-sm!">Hapus pencarian</flux:button>
                                 @else
                                     <p>{{ $status === 'ready' ? 'Belum ada pesanan yang siap disajikan.' : 'Tidak ada pesanan pelanggan yang perlu diverifikasi.' }}</p>
                                 @endif
                             </div>
-                        @endforelse
+                        @else
+                            <div x-cloak x-show="ready && hasActiveSearch && laneMatchCount('{{ $status }}') === 0" class="space-y-3 rounded-xl border border-dashed border-pos-border-strong bg-pos-surface p-4 text-xs text-pos-muted sm:p-5 sm:text-sm">
+                                <p>Pesanan tidak ditemukan dalam antrean ini. Coba meja, nama, atau nomor pesanan lain.</p>
+                                <flux:button type="button" x-on:click="clearSearch()" data-waiter-clear class="min-h-11 text-xs! sm:text-sm!">Hapus pencarian</flux:button>
+                            </div>
+                        @endif
                     </div>
                 </section>
             @endforeach

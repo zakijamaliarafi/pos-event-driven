@@ -484,77 +484,177 @@ new class extends Component
         </section>
 
         <flux:modal data-discount-editor name="discount-form" wire:model.self="showDiscountModal" :dismissible="false" :closable="false" class="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-2xl overflow-hidden rounded-2xl border border-pos-border bg-pos-surface! !p-0 text-pos-ink backdrop:bg-black/40 backdrop:backdrop-blur-sm dark:bg-pos-surface!">
-            <form wire:submit="saveDiscount" class="flex max-h-[calc(100dvh-2rem)] flex-col">
+            @php
+                $discountClientPayload = [
+                    'products' => $products->map(fn (Product $product): array => [
+                        'id' => $product->id,
+                        'name' => $product->name,
+                        'categoryId' => (string) ($product->category_id ?? ''),
+                        'priceText' => 'Rp'.number_format((float) $product->price, 0, ',', '.'),
+                    ])->values()->all(),
+                    'originalDraft' => $originalDiscountDraft,
+                    'showDiscardConfirm' => $showDiscountDiscardConfirmation,
+                ];
+            @endphp
+            <form x-data="discountEditorApp()" x-on:submit.prevent="submitDiscount()" class="flex max-h-[calc(100dvh-2rem)] flex-col">
+                <script type="application/json" x-ref="discountPayload" data-payload-hash="{{ md5(json_encode($discountClientPayload)) }}">@json($discountClientPayload)</script>
                 <div class="flex shrink-0 items-center justify-between gap-4 border-b border-pos-border px-6 py-5">
                     <div><flux:heading id="discount-editor-heading" size="xl" level="2" class="font-bold text-pos-ink">{{ $discountId ? 'Ubah diskon' : 'Tambah diskon baru' }}</flux:heading><p id="discount-editor-description" class="mt-1 text-sm text-pos-muted">Lengkapi promo, jadwal, dan produk. Kolom bertanda * wajib diisi.</p></div>
-                    <flux:button type="button" wire:click="closeDiscountModal" wire:loading.attr="disabled" wire:target="saveDiscount" variant="ghost" icon="x-mark" square aria-label="Tutup formulir diskon" class="text-pos-muted" />
+                    <flux:button type="button" data-discount-close-trigger x-on:click="requestClose()" wire:loading.attr="disabled" wire:target="saveDiscount" variant="ghost" icon="x-mark" square aria-label="Tutup formulir diskon" class="text-pos-muted" />
                 </div>
                 <div class="min-h-0 space-y-6 overflow-y-auto p-6">
                     <flux:error name="discountForm" />
-                    @if($showDiscountDiscardConfirmation)
-                        <div data-discount-confirmation role="alert" class="space-y-3 rounded-xl border border-pos-danger-border bg-pos-danger-soft p-4">
-                            <p class="font-semibold">Buang perubahan yang belum disimpan?</p><p class="text-sm">Perubahan pada promo, jadwal, dan pilihan produk akan hilang.</p>
-                            <div class="flex flex-wrap gap-3"><flux:button type="button" wire:click="continueDiscountEditing">Lanjutkan mengedit</flux:button><flux:button type="button" wire:click="discardDiscountChanges" variant="danger">Buang perubahan</flux:button></div>
-                        </div>
-                    @endif
-                    <fieldset class="min-w-0 space-y-5 disabled:opacity-60" @disabled($showDiscountDiscardConfirmation)>
+                    <div
+                        @if(! $showDiscountDiscardConfirmation) x-cloak @endif
+                        x-show="ready ? showDiscardConfirm : {{ $showDiscountDiscardConfirmation ? 'true' : 'false' }}"
+                        data-discount-confirmation
+                        role="alert"
+                        class="space-y-3 rounded-xl border border-pos-danger-border bg-pos-danger-soft p-4"
+                    >
+                        <p class="font-semibold">Buang perubahan yang belum disimpan?</p><p class="text-sm">Perubahan pada promo, jadwal, dan pilihan produk akan hilang.</p>
+                        <div class="flex flex-wrap gap-3"><flux:button type="button" x-on:click="continueEditing()">Lanjutkan mengedit</flux:button><flux:button type="button" x-on:click="discardChanges()" variant="danger">Buang perubahan</flux:button></div>
+                    </div>
+                    <fieldset class="min-w-0 space-y-5 disabled:opacity-60" @disabled($showDiscountDiscardConfirmation) x-bind:disabled="ready ? showDiscardConfirm : {{ $showDiscountDiscardConfirmation ? 'true' : 'false' }}">
                     <legend class="mb-3 font-semibold">Detail promo</legend>
                     <flux:input wire:model="discountName" label="Nama promo *" placeholder="Contoh: Promo Jumat" maxlength="255" autofocus />
                     <div class="grid gap-4 sm:grid-cols-2">
-                        <flux:select wire:model.live="discountType" label="Jenis diskon *">
+                        <flux:select wire:model="discountType" label="Jenis diskon *">
                             <option value="percentage">Persentase (%)</option>
                             <option value="fixed_amount">Nominal tetap (Rp)</option>
                         </flux:select>
-                        <flux:input wire:model="discountValue" :label="$discountType === 'percentage' ? 'Persentase diskon (%) *' : 'Potongan harga (Rp) *'" type="number" min="0.01" :max="$discountType === 'percentage' ? '100' : '99999999.99'" step="0.01" :placeholder="$discountType === 'percentage' ? 'Contoh: 10' : 'Contoh: 5000'" />
+                        <flux:field>
+                            <flux:label for="discount-value-input" x-text="(ready ? $wire.discountType : '{{ $discountType }}') === 'percentage' ? 'Persentase diskon (%) *' : 'Potongan harga (Rp) *'">{{ $discountType === 'percentage' ? 'Persentase diskon (%) *' : 'Potongan harga (Rp) *' }}</flux:label>
+                            <flux:input
+                                id="discount-value-input"
+                                wire:model="discountValue"
+                                type="number"
+                                min="0.01"
+                                :max="$discountType === 'percentage' ? '100' : '99999999.99'"
+                                x-bind:max="(ready ? $wire.discountType : '{{ $discountType }}') === 'percentage' ? '100' : '99999999.99'"
+                                step="0.01"
+                                :placeholder="$discountType === 'percentage' ? 'Contoh: 10' : 'Contoh: 5000'"
+                                x-bind:placeholder="(ready ? $wire.discountType : '{{ $discountType }}') === 'percentage' ? 'Contoh: 10' : 'Contoh: 5000'"
+                            />
+                            <flux:error name="discountValue" />
+                        </flux:field>
                     </div>
                     <p class="text-sm text-pos-muted">Maksimal dua angka desimal. Jika beberapa promo berlaku, harga terendah digunakan; potongan tidak dijumlahkan. Harga tidak akan kurang dari Rp0.</p>
-                    <flux:checkbox wire:model="discountActive" :disabled="$showDiscountDiscardConfirmation" label="Aktifkan diskon" description="Potongan berlaku hanya saat jadwal sesuai dan produk dipilih." />
+                    <flux:checkbox wire:model="discountActive" :disabled="$showDiscountDiscardConfirmation" x-bind:disabled="ready ? showDiscardConfirm : {{ $showDiscountDiscardConfirmation ? 'true' : 'false' }}" label="Aktifkan diskon" description="Potongan berlaku hanya saat jadwal sesuai dan produk dipilih." />
                     <div class="space-y-5 border-t border-pos-border pt-6">
                         <flux:heading level="3">Jadwal promo</flux:heading>
                         <p class="text-sm text-pos-muted">Jadwal mengikuti zona waktu {{ config('app.timezone') }}. Rentang tanggal mencakup tanggal mulai dan selesai. Jadwal mingguan harus selesai pada hari yang sama.</p>
-                        <flux:select wire:model.live="scheduleType" label="Jenis jadwal *">
+                        <flux:select wire:model="scheduleType" label="Jenis jadwal *">
                             <option value="interval">Rentang tanggal tertentu</option>
                             <option value="routine">Rutin mingguan (contoh: setiap Jumat)</option>
                         </flux:select>
-                        @if($scheduleType === 'interval')
-                            <div wire:key="discount-interval" class="grid gap-4 rounded-xl border border-pos-border bg-pos-soft p-4 sm:grid-cols-2">
-                                <flux:input wire:model="startDate" label="Tanggal mulai *" type="date" />
-                                <flux:input wire:model="endDate" label="Tanggal selesai *" type="date" />
+
+                        <div x-show="!ready">
+                            @if($scheduleType === 'interval')
+                                <div wire:key="discount-interval" class="grid gap-4 rounded-xl border border-pos-border bg-pos-soft p-4 sm:grid-cols-2">
+                                    <flux:input wire:model="startDate" label="Tanggal mulai *" type="date" />
+                                    <flux:input wire:model="endDate" label="Tanggal selesai *" type="date" />
+                                </div>
+                            @else
+                                <div wire:key="discount-routine" class="grid gap-4 rounded-xl border border-pos-border bg-pos-soft p-4 sm:grid-cols-3">
+                                    <flux:select wire:model="routineDay" label="Hari *">
+                                        <option value="">Pilih hari...</option>
+                                        @foreach(['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] as $day => $name)
+                                            <option value="{{ $day }}">{{ $name }}</option>
+                                        @endforeach
+                                    </flux:select>
+                                    <flux:input wire:model="startTime" label="Jam mulai *" type="time" />
+                                    <flux:input wire:model="endTime" label="Jam selesai *" type="time" />
+                                </div>
+                            @endif
+                        </div>
+
+                        <div x-cloak x-show="ready">
+                            <div x-show="$wire.scheduleType === 'interval'" class="grid gap-4 rounded-xl border border-pos-border bg-pos-soft p-4 sm:grid-cols-2">
+                                <flux:field>
+                                    <flux:label for="discount-start-date" x-text="labels.startDate"></flux:label>
+                                    <flux:input id="discount-start-date" wire:model="startDate" type="date" />
+                                    <flux:error name="startDate" />
+                                </flux:field>
+                                <flux:field>
+                                    <flux:label for="discount-end-date" x-text="labels.endDate"></flux:label>
+                                    <flux:input id="discount-end-date" wire:model="endDate" type="date" />
+                                    <flux:error name="endDate" />
+                                </flux:field>
                             </div>
-                        @else
-                            <div wire:key="discount-routine" class="grid gap-4 rounded-xl border border-pos-border bg-pos-soft p-4 sm:grid-cols-3">
-                                <flux:select wire:model="routineDay" label="Hari *">
-                                    <option value="">Pilih hari...</option>
-                                    @foreach(['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] as $day => $name)
-                                        <option value="{{ $day }}">{{ $name }}</option>
-                                    @endforeach
-                                </flux:select>
-                                <flux:input wire:model="startTime" label="Jam mulai *" type="time" />
-                                <flux:input wire:model="endTime" label="Jam selesai *" type="time" />
+                            <div x-show="$wire.scheduleType !== 'interval'" class="grid gap-4 rounded-xl border border-pos-border bg-pos-soft p-4 sm:grid-cols-3">
+                                <flux:field>
+                                    <flux:label for="discount-routine-day" x-text="labels.day"></flux:label>
+                                    <flux:select id="discount-routine-day" wire:model="routineDay">
+                                        <option value="" x-text="labels.chooseDay"></option>
+                                        <template x-for="(dayName, dayIndex) in days" :key="dayIndex">
+                                            <option x-bind:value="String(dayIndex)" x-text="dayName"></option>
+                                        </template>
+                                    </flux:select>
+                                    <flux:error name="routineDay" />
+                                </flux:field>
+                                <flux:field>
+                                    <flux:label for="discount-start-time" x-text="labels.startTime"></flux:label>
+                                    <flux:input id="discount-start-time" wire:model="startTime" type="time" />
+                                    <flux:error name="startTime" />
+                                </flux:field>
+                                <flux:field>
+                                    <flux:label for="discount-end-time" x-text="labels.endTime"></flux:label>
+                                    <flux:input id="discount-end-time" wire:model="endTime" type="time" />
+                                    <flux:error name="endTime" />
+                                </flux:field>
                             </div>
-                        @endif
+                        </div>
                     </div>
                     <div class="space-y-3 border-t border-pos-border pt-6">
                         <flux:heading level="3">Terapkan ke produk *</flux:heading>
                         <p class="text-sm text-pos-muted">Pilih minimal satu produk. Pilihan tetap tersimpan saat hasil pencarian atau kategori berubah.</p>
                         <div class="grid gap-3 sm:grid-cols-2">
-                            <flux:input wire:model.live.debounce.300ms="discountProductSearch" label="Cari produk" placeholder="Cari nama produk..." />
-                            <flux:select wire:model.live="discountProductCategoryFilter" label="Kategori produk"><option value="">Semua kategori</option>@foreach($categories as $category)<option value="{{ $category->id }}">{{ $category->name }}</option>@endforeach</flux:select>
+                            <flux:input x-model="productSearch" label="Cari produk" placeholder="Cari nama produk..." />
+                            <flux:select x-model="productCategoryFilter" label="Kategori produk"><option value="">Semua kategori</option>@foreach($categories as $category)<option value="{{ $category->id }}">{{ $category->name }}</option>@endforeach</flux:select>
                         </div>
-                        <p role="status" class="text-sm font-semibold">{{ count(array_unique($selectedProducts)) }} produk dipilih · {{ $discountProductResults->count() }} hasil</p>
+                        <p role="status" class="text-sm font-semibold" x-text="ready ? (selectedProductIds.length + ' produk dipilih · ' + filteredProducts.length + ' hasil') : @js(count(array_unique($selectedProducts)).' produk dipilih · '.$discountProductResults->count().' hasil')">{{ count(array_unique($selectedProducts)) }} produk dipilih · {{ $discountProductResults->count() }} hasil</p>
                         <div class="flex flex-wrap gap-2">
-                            <flux:button type="button" wire:click="selectDiscountProductResults" wire:loading.attr="disabled" :disabled="$showDiscountDiscardConfirmation || $discountProductResults->isEmpty()" class="min-h-11">Pilih semua hasil</flux:button>
-                            <flux:button type="button" wire:click="clearDiscountProductResults" wire:loading.attr="disabled" :disabled="$showDiscountDiscardConfirmation || $discountProductResults->isEmpty()" class="min-h-11">Hapus pilihan hasil</flux:button>
+                            <flux:button type="button" x-on:click="selectFilteredProducts()" :disabled="$showDiscountDiscardConfirmation || $discountProductResults->isEmpty()" x-bind:disabled="ready ? (showDiscardConfirm || filteredProducts.length === 0) : {{ $showDiscountDiscardConfirmation || $discountProductResults->isEmpty() ? 'true' : 'false' }}" class="min-h-11">Pilih semua hasil</flux:button>
+                            <flux:button type="button" x-on:click="clearFilteredProducts()" :disabled="$showDiscountDiscardConfirmation || $discountProductResults->isEmpty()" x-bind:disabled="ready ? (showDiscardConfirm || filteredProducts.length === 0) : {{ $showDiscountDiscardConfirmation || $discountProductResults->isEmpty() ? 'true' : 'false' }}" class="min-h-11">Hapus pilihan hasil</flux:button>
                         </div>
-                        <div class="grid max-h-64 gap-3 overflow-y-auto rounded-xl border border-pos-border bg-pos-soft p-4">
+
+                        <div x-show="!ready" class="grid max-h-64 gap-3 overflow-y-auto rounded-xl border border-pos-border bg-pos-soft p-4">
                             @forelse($discountProductResults as $product)
                                 <label wire:key="discount-product-{{ $product->id }}" class="flex cursor-pointer items-start gap-3 rounded-xl border border-pos-border bg-pos-surface p-3 shadow-sm hover:border-pos-border-strong">
-                                    <flux:checkbox wire:model.live="selectedProducts" :disabled="$showDiscountDiscardConfirmation" value="{{ $product->id }}" aria-label="Pilih {{ $product->name }}" />
+                                    <flux:checkbox wire:model="selectedProducts" :disabled="$showDiscountDiscardConfirmation" value="{{ $product->id }}" aria-label="Pilih {{ $product->name }}" />
                                     <span class="min-w-0 flex-1"><span class="block break-words text-sm font-medium">{{ $product->name }}</span><span class="mt-1 block text-xs font-semibold text-pos-muted">Rp{{ number_format((float) $product->price, 0, ',', '.') }}</span></span>
                                 </label>
                             @empty
                                 <div class="text-sm text-pos-muted">@if($products->isEmpty())<p>Belum ada produk. Tambahkan produk sebelum menyimpan diskon.</p><a href="{{ route('menu.menu') }}" wire:navigate class="mt-2 inline-flex min-h-11 items-center font-semibold text-pos-link underline">Kelola produk</a>@else<p>Tidak ada produk yang cocok. Ubah pencarian atau kategori.</p>@endif</div>
                             @endforelse
+                        </div>
+
+                        <div x-cloak x-show="ready" class="grid max-h-64 gap-3 overflow-y-auto rounded-xl border border-pos-border bg-pos-soft p-4">
+                            <template x-for="product in filteredProducts" :key="product.id">
+                                <label class="flex cursor-pointer items-start gap-3 rounded-xl border border-pos-border bg-pos-surface p-3 shadow-sm hover:border-pos-border-strong">
+                                    <input
+                                        type="checkbox"
+                                        x-bind:value="String(product.id)"
+                                        x-bind:checked="isProductSelected(product.id)"
+                                        x-on:change="toggleProduct(product.id)"
+                                        x-bind:disabled="showDiscardConfirm"
+                                        x-bind:aria-label="'Pilih ' + product.name"
+                                        class="mt-0.5 size-4 shrink-0 rounded border-pos-border-strong accent-pos-action"
+                                    />
+                                    <span class="min-w-0 flex-1">
+                                        <span class="block break-words text-sm font-medium" x-text="product.name"></span>
+                                        <span class="mt-1 block text-xs font-semibold text-pos-muted" x-text="product.priceText"></span>
+                                    </span>
+                                </label>
+                            </template>
+                            <div x-show="filteredProducts.length === 0" class="text-sm text-pos-muted">
+                                @if($products->isEmpty())
+                                    <p>Belum ada produk. Tambahkan produk sebelum menyimpan diskon.</p>
+                                    <a href="{{ route('menu.menu') }}" wire:navigate class="mt-2 inline-flex min-h-11 items-center font-semibold text-pos-link underline">Kelola produk</a>
+                                @else
+                                    <p>Tidak ada produk yang cocok. Ubah pencarian atau kategori.</p>
+                                @endif
+                            </div>
                         </div>
                         <flux:error name="selectedProducts" />
                     </div>
@@ -562,8 +662,8 @@ new class extends Component
                 </div>
                 <div class="flex shrink-0 flex-wrap justify-end gap-3 border-t border-pos-border bg-pos-soft px-6 py-5">
                     <span wire:loading wire:target="saveDiscount" role="status" class="mr-auto text-sm text-pos-muted">Menyimpan diskon...</span>
-                    <flux:button type="button" wire:click="closeDiscountModal" wire:loading.attr="disabled" wire:target="saveDiscount" variant="ghost">Batal</flux:button>
-                    <flux:button wire:key="discount-save-{{ (int) $showDiscountDiscardConfirmation }}-{{ (int) $products->isEmpty() }}" type="submit" variant="primary" :disabled="$showDiscountDiscardConfirmation || $products->isEmpty()" wire:loading.attr="disabled" wire:target="saveDiscount">Simpan diskon</flux:button>
+                    <flux:button type="button" x-on:click="requestClose()" wire:loading.attr="disabled" wire:target="saveDiscount" variant="ghost">Batal</flux:button>
+                    <flux:button wire:key="discount-save-{{ (int) $showDiscountDiscardConfirmation }}-{{ (int) $products->isEmpty() }}" type="submit" variant="primary" :disabled="$showDiscountDiscardConfirmation || $products->isEmpty()" x-bind:disabled="ready ? (showDiscardConfirm || products.length === 0) : {{ $showDiscountDiscardConfirmation || $products->isEmpty() ? 'true' : 'false' }}" wire:loading.attr="disabled" wire:target="saveDiscount">Simpan diskon</flux:button>
                 </div>
             </form>
         </flux:modal>

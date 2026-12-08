@@ -56,9 +56,21 @@
         </ol>
     @endif
     @if(in_array($order->status, ['awaiting_inventory', 'awaiting_verification'], true))
-        <flux:button wire:click="cancel({{ $order->id }})" wire:confirm="Batalkan pesanan ini sebelum diverifikasi pramusaji?" wire:loading.attr="disabled" wire:target="cancel({{ $order->id }})" class="mt-4 min-h-11 text-pos-danger!">
-            <span wire:loading.remove wire:target="cancel({{ $order->id }})">Batalkan pesanan</span>
-            <span wire:loading wire:target="cancel({{ $order->id }})">Membatalkan…</span>
-        </flux:button>
+        <div x-data="{ confirmingCancel: false }" class="mt-4">
+            <flux:button x-show="!confirmingCancel" type="button" x-on:click="confirmingCancel = true" wire:loading.attr="disabled" wire:target="cancel({{ $order->id }})" class="min-h-11 text-pos-danger!">
+                <span wire:loading.remove wire:target="cancel({{ $order->id }})">Batalkan pesanan</span>
+                <span wire:loading wire:target="cancel({{ $order->id }})">Membatalkan…</span>
+            </flux:button>
+            <div x-cloak x-show="confirmingCancel" class="space-y-3 rounded-xl border border-pos-danger-border bg-pos-danger-soft p-3.5 text-sm">
+                <p class="font-medium text-pos-danger">Batalkan pesanan ini sebelum diverifikasi pramusaji?</p>
+                <div class="flex flex-wrap gap-2">
+                    <flux:button type="button" x-on:click="confirmingCancel = false" wire:loading.attr="disabled" wire:target="cancel({{ $order->id }})" class="min-h-11">Kembali</flux:button>
+                    <flux:button type="button" variant="danger" wire:click="cancel({{ $order->id }})" x-on:click="confirmingCancel = false" wire:loading.attr="disabled" wire:target="cancel({{ $order->id }})" class="min-h-11">
+                        <span wire:loading.remove wire:target="cancel({{ $order->id }})">Ya, batalkan</span>
+                        <span wire:loading wire:target="cancel({{ $order->id }})">Membatalkan…</span>
+                    </flux:button>
+                </div>
+            </div>
+        </div>
     @endif
 </article>

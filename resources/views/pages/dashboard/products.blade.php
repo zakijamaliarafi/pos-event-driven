@@ -392,25 +392,38 @@ new class extends Component
         </section>
 
         <flux:modal name="product-form" data-product-editor wire:model.self="showProductModal" :closable="false" :dismissible="false" :escapable="false" class="max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-2xl overflow-hidden rounded-2xl border border-pos-border bg-pos-surface! !p-0 text-pos-ink dark:bg-pos-surface!">
-            <form wire:submit="saveProduct" class="flex max-h-[calc(100dvh-2rem)] flex-col">
+            @php
+                $productClientPayload = [
+                    'originalDraft' => $originalProductDraft,
+                    'hasUploadedImage' => $productImage !== null,
+                    'hasCategories' => $categories->isNotEmpty(),
+                    'showDiscardConfirm' => $showProductDiscardConfirmation,
+                ];
+            @endphp
+            <form x-data="productEditorApp()" x-on:submit.prevent="submitProduct()" class="flex max-h-[calc(100dvh-2rem)] flex-col">
+                <script type="application/json" x-ref="productPayload" data-payload-hash="{{ md5(json_encode($productClientPayload)) }}">@json($productClientPayload)</script>
                 <div class="flex shrink-0 items-start justify-between gap-3 border-b border-pos-border px-5 py-5 sm:px-6">
                     <div><flux:heading id="product-editor-heading" size="xl" level="2" class="text-pos-ink">{{ $productId ? 'Ubah produk' : 'Tambah produk' }}</flux:heading><p id="product-editor-description" class="mt-1 text-sm text-pos-muted">Isi informasi produk. Kebutuhan bahan diatur terpisah pada halaman resep.</p></div>
-                    <flux:button type="button" wire:click="requestProductClose" wire:loading.attr="disabled" wire:target="productImage,saveProduct" variant="ghost" icon="x-mark" square aria-label="Tutup formulir produk" class="min-h-11 min-w-11" />
+                    <flux:button type="button" data-product-close-trigger x-on:click="requestClose()" wire:loading.attr="disabled" wire:target="productImage,saveProduct" variant="ghost" icon="x-mark" square aria-label="Tutup formulir produk" class="min-h-11 min-w-11" />
                 </div>
                 <div class="min-h-0 space-y-5 overflow-y-auto p-5 sm:p-6">
                     @error('productForm')<div role="alert" class="rounded-xl border border-pos-danger-border bg-pos-danger-soft p-4 text-sm text-pos-danger">{{ $message }}</div>@enderror
-                    @if($showProductDiscardConfirmation)
-                        <div data-product-confirmation role="alert" class="space-y-3 rounded-xl border border-pos-danger-border bg-pos-danger-soft p-4">
-                            <p class="font-semibold">Buang perubahan yang belum disimpan?</p><p class="text-sm">Informasi dan gambar yang diubah belum disimpan ke produk.</p>
-                            <div class="flex flex-wrap gap-2"><flux:button type="button" wire:click="continueProductEditing" class="min-h-11">Lanjutkan mengedit</flux:button><flux:button type="button" wire:click="discardProductChanges" variant="danger" class="min-h-11">Buang perubahan</flux:button></div>
-                        </div>
-                    @endif
+                    <div
+                        @if(! $showProductDiscardConfirmation) x-cloak @endif
+                        x-show="ready ? showDiscardConfirm : {{ $showProductDiscardConfirmation ? 'true' : 'false' }}"
+                        data-product-confirmation
+                        role="alert"
+                        class="space-y-3 rounded-xl border border-pos-danger-border bg-pos-danger-soft p-4"
+                    >
+                        <p class="font-semibold">Buang perubahan yang belum disimpan?</p><p class="text-sm">Informasi dan gambar yang diubah belum disimpan ke produk.</p>
+                        <div class="flex flex-wrap gap-2"><flux:button type="button" x-on:click="continueEditing()" class="min-h-11">Lanjutkan mengedit</flux:button><flux:button type="button" x-on:click="discardChanges()" variant="danger" class="min-h-11">Buang perubahan</flux:button></div>
+                    </div>
                     @if($categories->isEmpty())
                         <div class="rounded-xl border border-pos-border bg-pos-soft p-4 text-sm"><p>Belum ada kategori. Tambahkan kategori terlebih dahulu untuk menyimpan produk.</p><a href="{{ route('menu.category') }}" class="mt-2 inline-flex min-h-11 items-center font-semibold text-pos-link underline">Kelola kategori</a></div>
                     @endif
                     <flux:input wire:model="productName" label="Nama produk" maxlength="255" autofocus />
                     <div class="grid gap-5 sm:grid-cols-2">
-                        <flux:select wire:model.live="productCategoryId" label="Kategori">
+                        <flux:select wire:model="productCategoryId" label="Kategori">
                             <option value="">Pilih kategori...</option>
                             @foreach($categories as $category)
                                 <option value="{{ $category->id }}" wire:key="product-category-{{ $category->id }}">{{ $category->name }}</option>
@@ -429,8 +442,8 @@ new class extends Component
                     </div>
                 </div>
                 <div class="flex shrink-0 flex-wrap justify-end gap-3 border-t border-pos-border bg-pos-soft px-5 py-5 sm:px-6">
-                    <flux:button type="button" wire:click="requestProductClose" wire:loading.attr="disabled" wire:target="productImage,saveProduct" class="min-h-11">Batal</flux:button>
-                    <flux:button wire:key="product-save-{{ $showProductDiscardConfirmation || $categories->isEmpty() ? 'blocked' : 'allowed' }}" type="submit" variant="primary" :disabled="$showProductDiscardConfirmation || $categories->isEmpty()" wire:loading.attr="disabled" wire:target="productImage,saveProduct" class="min-h-11"><span wire:loading.remove wire:target="saveProduct">{{ $productId ? 'Simpan perubahan' : 'Tambah produk' }}</span><span wire:loading wire:target="saveProduct">Menyimpan...</span></flux:button>
+                    <flux:button type="button" x-on:click="requestClose()" wire:loading.attr="disabled" wire:target="productImage,saveProduct" class="min-h-11">Batal</flux:button>
+                    <flux:button wire:key="product-save-{{ $showProductDiscardConfirmation || $categories->isEmpty() ? 'blocked' : 'allowed' }}" type="submit" variant="primary" :disabled="$showProductDiscardConfirmation || $categories->isEmpty()" x-bind:disabled="ready ? (showDiscardConfirm || !hasCategories) : {{ $showProductDiscardConfirmation || $categories->isEmpty() ? 'true' : 'false' }}" wire:loading.attr="disabled" wire:target="productImage,saveProduct" class="min-h-11"><span wire:loading.remove wire:target="saveProduct">{{ $productId ? 'Simpan perubahan' : 'Tambah produk' }}</span><span wire:loading wire:target="saveProduct">Menyimpan...</span></flux:button>
                 </div>
             </form>
         </flux:modal>

@@ -3,6 +3,114 @@ let waiterQueueFocus = null;
 let waiterClearFocus = false;
 const afterWaiterRender = (callback) => requestAnimationFrame(() => requestAnimationFrame(callback));
 
+function registerWaiterAlpine() {
+    if (!window.Alpine) {
+        return;
+    }
+
+    window.Alpine.data('waiterWorkspace', (initialQueue = 'ready', initialSearch = '') => ({
+        ready: false,
+        activeQueue: initialQueue || 'ready',
+        clientSearch: initialSearch || '',
+        lanes: { ready: [], awaiting_verification: [] },
+        laneTotals: { ready: 0, awaiting_verification: 0 },
+        lastHash: '',
+
+        init() {
+            this.syncFromPayload(true);
+            this.ready = true;
+
+            if (this.$refs.waiterPayload) {
+                const observer = new MutationObserver(() => this.syncFromPayload(false));
+                observer.observe(this.$refs.waiterPayload, {
+                    attributes: true,
+                    childList: true,
+                    characterData: true,
+                    subtree: true,
+                });
+            }
+        },
+
+        syncFromPayload(initial = false) {
+            const el = this.$refs.waiterPayload;
+            if (!el) {
+                return;
+            }
+            const hash = el.dataset.payloadHash || '';
+            if (!initial && hash === this.lastHash) {
+                return;
+            }
+            this.lastHash = hash;
+
+            try {
+                const payload = JSON.parse(el.textContent || '{}');
+                this.lanes = payload.lanes || { ready: [], awaiting_verification: [] };
+                this.laneTotals = payload.counts || { ready: 0, awaiting_verification: 0 };
+            } catch {
+                // Ignore transient DOM morph state.
+            }
+        },
+
+        selectQueue(queue) {
+            if (queue === 'ready' || queue === 'awaiting_verification') {
+                this.activeQueue = queue;
+            }
+        },
+
+        clearSearch() {
+            this.clientSearch = '';
+            afterWaiterRender(() => {
+                document.getElementById('waiter-search')?.focus();
+            });
+        },
+
+        get trimmedSearch() {
+            return String(this.clientSearch ?? '').trim().slice(0, 255).toLowerCase();
+        },
+
+        get hasActiveSearch() {
+            return this.trimmedSearch !== '';
+        },
+
+        matchesFields(fields) {
+            const needle = this.trimmedSearch;
+            if (needle === '') {
+                return true;
+            }
+            return Array.isArray(fields) && fields.some((value) => String(value).includes(needle));
+        },
+
+        matchesOrder(lane, orderId) {
+            const needle = this.trimmedSearch;
+            if (needle === '') {
+                return true;
+            }
+            const list = this.lanes[lane] || [];
+            const entry = list.find((item) => item.id === orderId);
+            return entry ? this.matchesFields(entry.fields) : true;
+        },
+
+        laneMatchCount(lane) {
+            const list = this.lanes[lane] || [];
+            if (!this.hasActiveSearch) {
+                return list.length;
+            }
+            return list.filter((item) => this.matchesFields(item.fields)).length;
+        },
+
+        laneSummaryText(lane, fallbackCount) {
+            const total = this.laneTotals[lane] ?? fallbackCount;
+            if (this.hasActiveSearch) {
+                return `${this.laneMatchCount(lane)} dari ${total} pesanan`;
+            }
+            return `${total} pesanan`;
+        },
+    }));
+}
+
+registerWaiterAlpine();
+document.addEventListener('alpine:init', registerWaiterAlpine);
+
 function labelWaiterDialog() {
     const dialog = document.querySelector('[data-waiter-confirmation] dialog');
     dialog?.setAttribute('aria-labelledby', 'waiter-confirmation-heading');

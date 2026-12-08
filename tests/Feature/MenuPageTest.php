@@ -63,7 +63,7 @@ test('product category selector has a selectable empty option and saves the firs
     $select = $xpath->query('//select[@name="productCategoryId"]')->item(0);
     $options = $select->getElementsByTagName('option');
 
-    expect($select->getAttribute('wire:model.live'))->toBe('productCategoryId')
+    expect($select->getAttribute('wire:model'))->toBe('productCategoryId')
         ->and($options->item(0)->getAttribute('value'))->toBe('')
         ->and($options->item(0)->hasAttribute('disabled'))->toBeFalse()
         ->and(trim($options->item(0)->textContent))->toBe('Pilih kategori...')
