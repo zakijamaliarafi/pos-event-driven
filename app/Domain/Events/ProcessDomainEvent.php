@@ -29,6 +29,9 @@ final class ProcessDomainEvent
         }
 
         $consumerName = null;
+        $completed = false;
+        RecordDomainEvent::beginFastDispatchDeferral();
+
         try {
             $event = DomainEvent::fromRow($row);
             $previousEventId = null;
@@ -87,12 +90,19 @@ final class ProcessDomainEvent
             }
 
             $this->recovery->complete($eventId, $deliveryId);
+            $completed = true;
         } catch (AggregateEventNotReady $exception) {
             throw $exception;
         } catch (Throwable $exception) {
             $this->recovery->recordError($eventId, $deliveryId, $exception, $consumerName);
 
             throw $exception;
+        } finally {
+            if ($completed) {
+                RecordDomainEvent::flushFastDispatchDeferral();
+            } else {
+                RecordDomainEvent::discardFastDispatchDeferral();
+            }
         }
     }
 }

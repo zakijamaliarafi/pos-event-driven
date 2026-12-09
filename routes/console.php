@@ -8,5 +8,5 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
-Schedule::command('domain:dispatch-outbox')->everySecond()->withoutOverlapping();
-Schedule::command('broadcasts:dispatch')->everySecond()->withoutOverlapping();
+Schedule::command('domain:dispatch-outbox')->everyTenSeconds()->withoutOverlapping();
+Schedule::command('broadcasts:dispatch')->everyTenSeconds()->withoutOverlapping();

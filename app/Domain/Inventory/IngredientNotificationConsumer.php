@@ -19,13 +19,10 @@ final class IngredientNotificationConsumer
         $data = $event->payload;
         $now = now();
         if ($data['episode_started']) {
-            $managers = User::query()
-                ->select(['id'])
-                ->whereHas('roles', fn ($query) => $query->where('name', 'manager')->where('guard_name', 'web'))
-                ->get();
+            $managerIds = User::idsWithRole('manager');
 
-            if ($managers->isNotEmpty()) {
-                $morphClass = $managers->first()->getMorphClass();
+            if ($managerIds !== []) {
+                $morphClass = (new User)->getMorphClass();
                 $encodedData = json_encode($data + [
                     'title' => 'Stok bahan rendah',
                     'message' => $data['name'].': tersedia '.$data['available'].' '.$data['unit'].' (batas '.$data['threshold'].').',
@@ -33,12 +30,12 @@ final class IngredientNotificationConsumer
                 ], JSON_THROW_ON_ERROR);
 
                 $rows = [];
-                foreach ($managers as $manager) {
+                foreach ($managerIds as $managerId) {
                     $rows[] = [
-                        'id' => (string) Uuid::uuid5(Uuid::NAMESPACE_URL, 'pos:ingredient:'.$data['episode_id'].':'.$manager->id),
+                        'id' => (string) Uuid::uuid5(Uuid::NAMESPACE_URL, 'pos:ingredient:'.$data['episode_id'].':'.$managerId),
                         'type' => 'ingredient.low-stock',
                         'notifiable_type' => $morphClass,
-                        'notifiable_id' => $manager->id,
+                        'notifiable_id' => $managerId,
                         'data' => $encodedData,
                         'created_at' => $now,
                         'updated_at' => $now,

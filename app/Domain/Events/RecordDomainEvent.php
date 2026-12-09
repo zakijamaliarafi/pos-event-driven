@@ -9,6 +9,35 @@ use Throwable;
 
 final class RecordDomainEvent
 {
+    /** @var list<list<array{id: string, event_name: string}>> */
+    private static array $deferredFrames = [];
+
+    public static function beginFastDispatchDeferral(): void
+    {
+        self::$deferredFrames[] = [];
+    }
+
+    public static function flushFastDispatchDeferral(): void
+    {
+        $entries = array_pop(self::$deferredFrames);
+
+        if ($entries === null || $entries === []) {
+            return;
+        }
+
+        $ordered = array_merge(
+            array_values(array_filter($entries, static fn (array $entry): bool => $entry['event_name'] !== 'IngredientStockChanged')),
+            array_values(array_filter($entries, static fn (array $entry): bool => $entry['event_name'] === 'IngredientStockChanged')),
+        );
+
+        self::dispatchAfterCommit(array_column($ordered, 'id'));
+    }
+
+    public static function discardFastDispatchDeferral(): void
+    {
+        array_pop(self::$deferredFrames);
+    }
+
     /**
      * Call within the same database transaction as the aggregate change.
      *
@@ -68,7 +97,29 @@ final class RecordDomainEvent
             return;
         }
 
-        $ids = array_column($rows, 'id');
+        if (self::$deferredFrames !== []) {
+            $frameIndex = array_key_last(self::$deferredFrames);
+            foreach ($rows as $row) {
+                self::$deferredFrames[$frameIndex][] = [
+                    'id' => $row['id'],
+                    'event_name' => $row['event_name'],
+                ];
+            }
+
+            return;
+        }
+
+        self::dispatchAfterCommit(array_column($rows, 'id'));
+    }
+
+    /**
+     * @param  list<string>  $ids
+     */
+    private static function dispatchAfterCommit(array $ids): void
+    {
+        if ($ids === []) {
+            return;
+        }
 
         DB::afterCommit(function () use ($ids): void {
             try {

@@ -20,9 +20,9 @@ final class DeliverDomainEvent implements ShouldQueue
     /** @var array<int, int> */
     public array $backoff = [1, 5, 15, 30];
 
-    public function __construct(public string $eventId, public string $deliveryId)
+    public function __construct(public string $eventId, public string $deliveryId, ?string $queue = null)
     {
-        $this->onQueue(config('pos.domain_queue', 'domain'));
+        $this->onQueue($queue ?? config('pos.domain_queue', 'domain'));
     }
 
     public function handle(ProcessDomainEvent $processor, DomainEventRecovery $recovery): void

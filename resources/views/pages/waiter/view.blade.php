@@ -199,19 +199,40 @@ new class extends Component {
             $this->addError('confirmation', $this->confirmationError);
         }
         $search = trim(mb_substr($this->search, 0, 255));
-        $lanes = [];
-        foreach (['ready' => 'Siap disajikan', 'awaiting_verification' => 'Menunggu verifikasi'] as $status => $title) {
-            $query = $this->queueOrders($status);
-            if ($search === '') {
-                $orders = $query->get();
-                $count = $orders->count();
-            } else {
+        if ($search === '') {
+            $allOrders = $this->orderDetails()
+                ->join('order_read_models', function ($join): void {
+                    $join->on('order_read_models.order_id', '=', 'orders.id')
+                        ->on('order_read_models.status', '=', 'orders.status');
+                })
+                ->whereIn('orders.status', ['ready', 'awaiting_verification'])
+                ->where(fn (Builder $query) => $query->where('orders.status', 'ready')->orWhereNotNull('orders.device_id'))
+                ->get();
+
+            $readyOrders = $allOrders
+                ->where('status', 'ready')
+                ->sort(static fn (Order $a, Order $b): int => ($a->updated_at?->getTimestamp() ?? 0) <=> ($b->updated_at?->getTimestamp() ?? 0) ?: $a->id <=> $b->id)
+                ->values();
+
+            $verificationOrders = $allOrders
+                ->where('status', 'awaiting_verification')
+                ->sort(static fn (Order $a, Order $b): int => ($a->created_at?->getTimestamp() ?? 0) <=> ($b->created_at?->getTimestamp() ?? 0) ?: $a->id <=> $b->id)
+                ->values();
+
+            $lanes = [
+                'ready' => ['title' => 'Siap disajikan', 'count' => $readyOrders->count(), 'orders' => $readyOrders],
+                'awaiting_verification' => ['title' => 'Menunggu verifikasi', 'count' => $verificationOrders->count(), 'orders' => $verificationOrders],
+            ];
+        } else {
+            $lanes = [];
+            $pattern = '%'.addcslashes($search, '\\%_').'%';
+            foreach (['ready' => 'Siap disajikan', 'awaiting_verification' => 'Menunggu verifikasi'] as $status => $title) {
+                $query = $this->queueOrders($status);
                 $count = (clone $query)->count();
-                $pattern = '%'.addcslashes($search, '\\%_').'%';
                 $orders = $query->where(fn ($query) => $query->where('table_number', 'like', $pattern)
                     ->orWhere('customer_name', 'like', $pattern)->orWhere('order_number', 'like', $pattern))->get();
+                $lanes[$status] = ['title' => $title, 'count' => $count, 'orders' => $orders];
             }
-            $lanes[$status] = ['title' => $title, 'count' => $count, 'orders' => $orders];
         }
 
         $confirmationOrder = null;

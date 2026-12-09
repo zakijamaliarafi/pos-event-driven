@@ -40,8 +40,7 @@ final class OrderProjectionConsumer
         }
 
         $now = now();
-
-        DB::table('order_read_models')->updateOrInsert(['order_id' => $order->id], [
+        $attributes = [
             'order_number' => $order->order_number,
             'status' => $order->status,
             'customer_name' => $order->customer_name,
@@ -49,9 +48,17 @@ final class OrderProjectionConsumer
             'total_amount' => $order->total_amount,
             'paid_at' => $paidAt,
             'version' => $order->version,
-            'created_at' => $order->created_at,
             'updated_at' => $now,
-        ]);
+        ];
+
+        if ($current === null) {
+            DB::table('order_read_models')->insert($attributes + [
+                'order_id' => $order->id,
+                'created_at' => $order->created_at,
+            ]);
+        } else {
+            DB::table('order_read_models')->where('order_id', $order->id)->update($attributes);
+        }
 
         $channels = ['private-staff.orders', 'private-customer.order.'.$order->id];
         $intentId = (string) Str::uuid();

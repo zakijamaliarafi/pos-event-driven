@@ -30,11 +30,23 @@ final class DispatchBroadcasts extends Command
         });
     }
 
+    public static function queueForEvent(string $eventName): string
+    {
+        if ($eventName === 'inventory.changed') {
+            $inventoryQueue = config('pos.broadcast_inventory_queue');
+            if (is_string($inventoryQueue) && $inventoryQueue !== '') {
+                return $inventoryQueue;
+            }
+        }
+
+        return (string) config('pos.broadcast_queue', 'default');
+    }
+
     public static function dispatchIntent(string $id): int
     {
         return DB::transaction(function () use ($id): int {
             $row = DB::table('broadcast_outbox')
-                ->select(['id', 'sent_at', 'dispatched_at'])
+                ->select(['id', 'event_name', 'sent_at', 'dispatched_at'])
                 ->where('id', $id)
                 ->lockForUpdate()
                 ->first();
@@ -47,7 +59,7 @@ final class DispatchBroadcasts extends Command
                 return 0;
             }
 
-            DeliverBroadcast::dispatch($row->id)->onConnection('redis');
+            DeliverBroadcast::dispatch($row->id, self::queueForEvent($row->event_name))->onConnection('redis');
             DB::table('broadcast_outbox')->where('id', $row->id)->update([
                 'dispatched_at' => now(),
                 'attempts' => DB::raw('attempts + 1'),

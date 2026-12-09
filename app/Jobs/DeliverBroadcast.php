@@ -20,9 +20,9 @@ final class DeliverBroadcast implements ShouldQueue
     /** @var array<int, int> */
     public array $backoff = [1, 5, 15, 30];
 
-    public function __construct(public string $intentId)
+    public function __construct(public string $intentId, ?string $queue = null)
     {
-        $this->onQueue(config('pos.broadcast_queue', 'default'));
+        $this->onQueue($queue ?? config('pos.broadcast_queue', 'default'));
     }
 
     public function handle(Factory $broadcasters): void

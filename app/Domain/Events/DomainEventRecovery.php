@@ -88,9 +88,10 @@ final class DomainEventRecovery
             }
 
             $deliveryId = $row->active_delivery_id ?? (string) Str::uuid();
-            $job = new DeliverDomainEvent($id, $deliveryId);
+            $queue = $this->queueForEvent($row->event_name);
+            $job = new DeliverDomainEvent($id, $deliveryId, $queue);
             $job->onConnection('redis')->beforeCommit();
-            Queue::connection('redis')->push($job, '', config('pos.domain_queue', 'domain'));
+            Queue::connection('redis')->push($job, '', $queue);
 
             DB::table('domain_outbox')->where('id', $id)->update([
                 'active_delivery_id' => $deliveryId,
@@ -103,6 +104,18 @@ final class DomainEventRecovery
 
             return 1;
         });
+    }
+
+    public function queueForEvent(string $eventName): string
+    {
+        if ($eventName === 'IngredientStockChanged') {
+            $inventoryQueue = config('pos.domain_inventory_queue');
+            if (is_string($inventoryQueue) && $inventoryQueue !== '') {
+                return $inventoryQueue;
+            }
+        }
+
+        return (string) config('pos.domain_queue', 'domain');
     }
 
     public function canProcess(?object $row, ?string $deliveryId): bool

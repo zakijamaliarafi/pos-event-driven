@@ -6,7 +6,8 @@ use App\Domain\Events\DomainEvent;
 use App\Models\Order;
 use App\Models\User;
 use App\Notifications\PosOrderNotification;
-use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\DB;
+use Ramsey\Uuid\Uuid;
 
 final class OrderNotificationConsumer
 {
@@ -25,10 +26,34 @@ final class OrderNotificationConsumer
             return;
         }
 
-        $order = Order::findOrFail($event->payload['order_id']);
-        Notification::send(
-            User::query()->whereHas('roles', fn ($query) => $query->where('name', $role)->where('guard_name', 'web'))->get(),
-            new PosOrderNotification($order->order_number, $message, $order->id),
-        );
+        $order = Order::query()->select(['id', 'order_number'])->findOrFail($event->payload['order_id']);
+        $recipientIds = User::idsWithRole($role);
+
+        if ($recipientIds === []) {
+            return;
+        }
+
+        $now = now();
+        $morphClass = (new User)->getMorphClass();
+        $encodedData = json_encode([
+            'title' => __('orders.notifications.title', ['number' => $order->order_number]),
+            'message' => $message,
+            'order_id' => $order->id,
+        ], JSON_THROW_ON_ERROR);
+
+        $rows = [];
+        foreach ($recipientIds as $recipientId) {
+            $rows[] = [
+                'id' => (string) Uuid::uuid5(Uuid::NAMESPACE_URL, 'pos:order:'.$event->id.':'.$recipientId),
+                'type' => PosOrderNotification::class,
+                'notifiable_type' => $morphClass,
+                'notifiable_id' => $recipientId,
+                'data' => $encodedData,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }
+
+        DB::table('notifications')->insertOrIgnore($rows);
     }
 }

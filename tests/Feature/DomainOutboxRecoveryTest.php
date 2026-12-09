@@ -14,6 +14,7 @@ use App\Jobs\DeliverDomainEvent;
 use App\Models\Product;
 use App\Models\User;
 use Illuminate\Contracts\Queue\Factory;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
@@ -420,4 +421,113 @@ test('fast outbox dispatch nudges domain and broadcast jobs after commit without
     expect($second->exists)->toBeTrue()
         ->and($pending->dispatched_at)->toBeNull()
         ->and($pending->attempts)->toBe(0);
+});
+
+test('child fast-dispatch waits until parent completes all five consumers and prioritizes order events over stock events', function () {
+    config(['pos.fast_outbox_dispatch' => true, 'broadcasting.default' => 'reverb']);
+    $product = Product::factory()->withRecipe(5)->create();
+
+    app(SubmitOrder::class)->handle([
+        'order_type' => 'takeaway',
+        'customer_name' => 'Deferred child dispatch',
+        'cart' => [['id' => $product->id, 'qty' => 1]],
+    ], idempotencyKey: (string) Str::uuid(), deviceId: '11111111-1111-4111-8111-111111111111');
+
+    $submitted = DB::table('domain_outbox')->where('event_name', 'OrderSubmitted')->first();
+    $pushedCountsAtReceipts = [];
+    $enabled = true;
+
+    DB::listen(function (QueryExecuted $query) use (&$enabled, &$pushedCountsAtReceipts, $submitted): void {
+        if (! $enabled || ! str_starts_with($query->sql, 'insert into `domain_event_receipts`')
+            || ! in_array($submitted->id, $query->bindings, true)) {
+            return;
+        }
+
+        $pushedCountsAtReceipts[] = Queue::pushed(DeliverDomainEvent::class)->count();
+    });
+
+    try {
+        runRecoveryJob(new DeliverDomainEvent($submitted->id, $submitted->active_delivery_id));
+    } finally {
+        $enabled = false;
+    }
+
+    expect($pushedCountsAtReceipts)->toBe([1, 1, 1, 1, 1]);
+
+    $pushedJobs = Queue::pushed(DeliverDomainEvent::class)->values();
+    expect($pushedJobs)->toHaveCount(3);
+
+    $reserved = DB::table('domain_outbox')->where('event_name', 'InventoryReserved')->first();
+    $stockChanged = DB::table('domain_outbox')->where('event_name', 'IngredientStockChanged')->first();
+
+    expect($pushedJobs[1]->eventId)->toBe($reserved->id)
+        ->and($pushedJobs[2]->eventId)->toBe($stockChanged->id)
+        ->and($reserved->dispatched_at)->not->toBeNull()
+        ->and($stockChanged->dispatched_at)->not->toBeNull();
+
+    runRecoveryJob($pushedJobs[1]);
+
+    $reservedFresh = recoveryRow($reserved->id);
+    expect($reservedFresh->processed_at)->not->toBeNull()
+        ->and($reservedFresh->blocked_event_id)->toBeNull();
+});
+
+test('failed consumer discards deferred child fast-dispatch so incomplete parent does not self-block children', function () {
+    config(['pos.fast_outbox_dispatch' => true, 'broadcasting.default' => str_repeat('x', 51)]);
+    $product = Product::factory()->withRecipe(5)->create();
+
+    app(SubmitOrder::class)->handle([
+        'order_type' => 'takeaway',
+        'customer_name' => 'Failed projection',
+        'cart' => [['id' => $product->id, 'qty' => 1]],
+    ], idempotencyKey: (string) Str::uuid(), deviceId: '11111111-1111-4111-8111-111111111111');
+
+    $submitted = DB::table('domain_outbox')->where('event_name', 'OrderSubmitted')->first();
+    $job = new DeliverDomainEvent($submitted->id, $submitted->active_delivery_id);
+
+    expect(fn () => runRecoveryJob($job))->toThrow(QueryException::class);
+
+    $reserved = DB::table('domain_outbox')->where('event_name', 'InventoryReserved')->first();
+    $stockChanged = DB::table('domain_outbox')->where('event_name', 'IngredientStockChanged')->first();
+
+    expect(Queue::pushed(DeliverDomainEvent::class))->toHaveCount(1)
+        ->and($reserved->dispatched_at)->toBeNull()
+        ->and($reserved->attempts)->toBe(0)
+        ->and($stockChanged->dispatched_at)->toBeNull()
+        ->and($stockChanged->attempts)->toBe(0);
+});
+
+test('optional inventory queue configuration separates stock events and inventory broadcasts from order queues', function () {
+    config([
+        'pos.fast_outbox_dispatch' => true,
+        'pos.domain_queue' => 'domain',
+        'pos.domain_inventory_queue' => 'domain-inventory',
+        'pos.broadcast_queue' => 'default',
+        'pos.broadcast_inventory_queue' => 'broadcast-inventory',
+        'broadcasting.default' => 'reverb',
+    ]);
+    $product = Product::factory()->withRecipe(5)->create();
+
+    app(SubmitOrder::class)->handle([
+        'order_type' => 'takeaway',
+        'customer_name' => 'Priority queues',
+        'cart' => [['id' => $product->id, 'qty' => 1]],
+    ], idempotencyKey: (string) Str::uuid(), deviceId: '11111111-1111-4111-8111-111111111111');
+
+    $submitted = DB::table('domain_outbox')->where('event_name', 'OrderSubmitted')->first();
+    runRecoveryJob(new DeliverDomainEvent($submitted->id, $submitted->active_delivery_id, 'domain'));
+
+    $stockChanged = DB::table('domain_outbox')->where('event_name', 'IngredientStockChanged')->first();
+    runRecoveryJob(new DeliverDomainEvent($stockChanged->id, $stockChanged->active_delivery_id, 'domain-inventory'));
+
+    $domainJobs = Queue::pushed(DeliverDomainEvent::class)->values();
+    $broadcastJobs = Queue::pushed(DeliverBroadcast::class)->values();
+
+    expect($domainJobs)->toHaveCount(3)
+        ->and($domainJobs[0]->queue)->toBe('domain')
+        ->and($domainJobs[1]->queue)->toBe('domain')
+        ->and($domainJobs[2]->queue)->toBe('domain-inventory')
+        ->and($broadcastJobs)->toHaveCount(2)
+        ->and($broadcastJobs[0]->queue)->toBe('default')
+        ->and($broadcastJobs[1]->queue)->toBe('broadcast-inventory');
 });
