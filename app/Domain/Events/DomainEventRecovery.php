@@ -128,7 +128,11 @@ final class DomainEventRecovery
     public function recordError(string $eventId, ?string $deliveryId, Throwable $error, ?string $consumer): void
     {
         DB::transaction(function () use ($eventId, $deliveryId, $error, $consumer): void {
-            $row = DB::table('domain_outbox')->where('id', $eventId)->lockForUpdate()->first();
+            $row = DB::table('domain_outbox')
+                ->select(['id', 'processed_at', 'quarantined_at', 'next_attempt_at', 'active_delivery_id'])
+                ->where('id', $eventId)
+                ->lockForUpdate()
+                ->first();
             if (! $this->canProcess($row, $deliveryId)) {
                 return;
             }
@@ -141,25 +145,105 @@ final class DomainEventRecovery
 
     public function block(string $eventId, string $deliveryId, AggregateEventNotReady $error): void
     {
-        DB::transaction(function () use ($eventId, $deliveryId, $error): void {
-            $row = DB::table('domain_outbox')->where('id', $eventId)->lockForUpdate()->first();
+        $unblockedImmediately = DB::transaction(function () use ($eventId, $deliveryId, $error): bool {
+            $row = DB::table('domain_outbox')
+                ->select(['id', 'processed_at', 'quarantined_at', 'next_attempt_at', 'active_delivery_id'])
+                ->where('id', $eventId)
+                ->lockForUpdate()
+                ->first();
             if (! $this->canProcess($row, $deliveryId)) {
-                return;
+                return false;
             }
 
             DB::table('domain_outbox')->where('id', $eventId)->update([
                 'blocked_event_id' => $error->previousEventId, 'blocked_consumer' => $error->consumer,
                 'active_delivery_id' => null, 'dispatched_at' => null,
             ]);
+
+            if (! config('pos.fast_outbox_dispatch', false)) {
+                return false;
+            }
+
+            return DB::table('domain_outbox')
+                ->where('id', $error->previousEventId)
+                ->whereNotNull('processed_at')
+                ->sharedLock()
+                ->exists()
+                && DB::table('domain_event_receipts')
+                    ->where('event_id', $error->previousEventId)
+                    ->where('consumer', $error->consumer)
+                    ->exists();
+        });
+
+        if ($unblockedImmediately) {
+            DB::afterCommit(function () use ($eventId): void {
+                try {
+                    $this->dispatchEvent($eventId);
+                } catch (Throwable) {
+                    // Best-effort fast path; domain:dispatch-outbox recovers eligible rows.
+                }
+            });
+        }
+    }
+
+    public function complete(string $eventId, ?string $deliveryId): bool
+    {
+        return DB::transaction(function () use ($eventId, $deliveryId): bool {
+            $row = DB::table('domain_outbox')
+                ->select(['id', 'processed_at', 'quarantined_at', 'next_attempt_at', 'active_delivery_id'])
+                ->where('id', $eventId)
+                ->lockForUpdate()
+                ->first();
+            if ($this->canProcess($row, $deliveryId) && $this->hasAllReceipts($eventId)) {
+                $this->markProcessed($eventId);
+
+                return true;
+            }
+
+            return false;
         });
     }
 
-    public function complete(string $eventId, ?string $deliveryId): void
+    public function dispatchUnblockedDependents(string $eventId): void
     {
-        DB::transaction(function () use ($eventId, $deliveryId): void {
-            $row = DB::table('domain_outbox')->where('id', $eventId)->lockForUpdate()->first();
-            if ($this->canProcess($row, $deliveryId) && $this->hasAllReceipts($eventId)) {
-                $this->markProcessed($eventId);
+        if (! config('pos.fast_outbox_dispatch', false)) {
+            return;
+        }
+
+        DB::afterCommit(function () use ($eventId): void {
+            try {
+                $dependents = DB::table('domain_outbox')
+                    ->select(['id', 'event_name'])
+                    ->where('blocked_event_id', $eventId)
+                    ->whereNull('processed_at')
+                    ->whereNull('quarantined_at')
+                    ->where(fn (Builder $query) => $query->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now()))
+                    ->where(fn (Builder $query) => $query->whereNull('dispatched_at')->orWhere('dispatched_at', '<', now()->subMinute()))
+                    ->whereExists(function (Builder $receipts): void {
+                        $receipts->selectRaw('1')->from('domain_event_receipts')
+                            ->whereColumn('domain_event_receipts.event_id', 'domain_outbox.blocked_event_id')
+                            ->whereColumn('domain_event_receipts.consumer', 'domain_outbox.blocked_consumer');
+                    })
+                    ->orderBy('sequence')
+                    ->get();
+
+                if ($dependents->isEmpty()) {
+                    return;
+                }
+
+                [$priority, $stock] = $dependents->partition(
+                    static fn (object $row): bool => $row->event_name !== 'IngredientStockChanged',
+                );
+
+                foreach ($priority->merge($stock) as $dependent) {
+                    try {
+                        $this->dispatchEvent($dependent->id);
+                    } catch (Throwable) {
+                        // Best-effort fast path; domain:dispatch-outbox recovers eligible rows.
+                    }
+                }
+            } catch (Throwable) {
+                // Best-effort fast path; domain:dispatch-outbox recovers eligible rows.
             }
         });
     }
@@ -168,15 +252,15 @@ final class DomainEventRecovery
     {
         $this->validateConfiguration();
 
-        DB::transaction(function () use ($eventId, $deliveryId, $error): void {
+        $finalized = DB::transaction(function () use ($eventId, $deliveryId, $error): bool {
             $row = DB::table('domain_outbox')->where('id', $eventId)->lockForUpdate()->first();
             if (! $this->canProcess($row, $deliveryId)) {
-                return;
+                return false;
             }
             if ($this->hasAllReceipts($eventId)) {
                 $this->markProcessed($eventId);
 
-                return;
+                return true;
             }
 
             $failedCycles = (int) $row->failed_cycles + 1;
@@ -200,7 +284,13 @@ final class DomainEventRecovery
                     'consumer' => $consumer, 'failed_cycles' => $failedCycles, 'quarantined' => true,
                 ]);
             }
+
+            return false;
         });
+
+        if ($finalized) {
+            $this->dispatchUnblockedDependents($eventId);
+        }
     }
 
     public function retry(string $eventId, string $reason): void

@@ -1,16 +1,21 @@
 <?php
 
+use App\Console\Commands\DispatchBroadcasts;
+use App\Domain\Events\AggregateEventNotReady;
 use App\Domain\Events\DomainEventConsumers;
 use App\Domain\Events\DomainEventRecovery;
 use App\Domain\Events\ProcessDomainEvent;
+use App\Domain\Inventory\IngredientNotificationConsumer;
 use App\Domain\Inventory\InventoryEventConsumer;
 use App\Domain\Orders\OrderEventConsumer;
+use App\Domain\Orders\OrderNotificationConsumer;
 use App\Domain\Orders\OrderProjectionConsumer;
 use App\Domain\Orders\RecordCashPayment;
 use App\Domain\Orders\SubmitOrder;
 use App\Domain\Orders\TransitionOrder;
 use App\Jobs\DeliverBroadcast;
 use App\Jobs\DeliverDomainEvent;
+use App\Models\InventoryItem;
 use App\Models\Product;
 use App\Models\User;
 use Illuminate\Contracts\Queue\Factory;
@@ -530,4 +535,284 @@ test('optional inventory queue configuration separates stock events and inventor
         ->and($broadcastJobs)->toHaveCount(2)
         ->and($broadcastJobs[0]->queue)->toBe('default')
         ->and($broadcastJobs[1]->queue)->toBe('broadcast-inventory');
+});
+
+test('blocked dependents auto-dispatch immediately when predecessor completes under fast dispatch while prioritizing non-stock events', function () {
+    config([
+        'pos.fast_outbox_dispatch' => true,
+        'pos.domain_queue' => 'domain',
+        'pos.domain_inventory_queue' => 'domain-inventory',
+        'broadcasting.default' => 'reverb',
+    ]);
+
+    $ingredient = InventoryItem::create([
+        'name' => 'Tahu Putih',
+        'unit' => 'pcs',
+        'current_stock' => '100.00',
+        'reserved_stock' => '0.00',
+        'low_stock_threshold' => '10.00',
+    ]);
+
+    $makeStockEvent = function (int $version) use ($ingredient): string {
+        $id = (string) Str::uuid();
+        DB::table('domain_outbox')->insert([
+            'id' => $id,
+            'event_name' => 'IngredientStockChanged',
+            'schema_version' => 1,
+            'aggregate_type' => InventoryItem::class,
+            'aggregate_id' => $ingredient->id,
+            'aggregate_version' => $version,
+            'correlation_id' => $id,
+            'payload' => json_encode([
+                'ingredient_id' => $ingredient->id,
+                'name' => $ingredient->name,
+                'unit' => $ingredient->unit,
+                'current_stock' => '100.00',
+                'reserved_stock' => '0.00',
+                'available' => '100.00',
+                'threshold' => '10.00',
+                'episode_id' => null,
+                'episode_started' => false,
+                'occurred_at' => now()->toIso8601String(),
+            ], JSON_THROW_ON_ERROR),
+            'occurred_at' => now(),
+        ]);
+
+        return $id;
+    };
+
+    $v1 = $makeStockEvent(1);
+    $v2 = $makeStockEvent(2);
+    $v3 = $makeStockEvent(3);
+
+    Artisan::call('domain:dispatch-outbox');
+    $jobs = Queue::pushed(DeliverDomainEvent::class)->values();
+    expect($jobs)->toHaveCount(3);
+
+    // Process v2 and v3 out of order first so both become blocked.
+    runRecoveryJob($jobs[1]);
+    runRecoveryJob($jobs[2]);
+
+    expect(recoveryRow($v2)->blocked_event_id)->toBe($v1)
+        ->and(recoveryRow($v2)->dispatched_at)->toBeNull()
+        ->and(recoveryRow($v3)->blocked_event_id)->toBe($v2)
+        ->and(recoveryRow($v3)->dispatched_at)->toBeNull();
+
+    // Also attach a higher-sequence non-stock event blocked on v1 to verify priority ordering.
+    $priorityDependent = recoveryEvent(99, 9999);
+    DB::table('domain_outbox')->where('id', $priorityDependent)->update([
+        'blocked_event_id' => $v1,
+        'blocked_consumer' => IngredientNotificationConsumer::class,
+    ]);
+
+    // Completing v1 auto-dispatches dependents without calling domain:dispatch-outbox.
+    runRecoveryJob($jobs[0]);
+
+    $pushedAfterV1 = Queue::pushed(DeliverDomainEvent::class)->values();
+    expect(recoveryRow($v1)->processed_at)->not->toBeNull()
+        ->and($pushedAfterV1)->toHaveCount(5)
+        ->and($pushedAfterV1[3]->eventId)->toBe($priorityDependent)
+        ->and($pushedAfterV1[3]->queue)->toBe('domain')
+        ->and($pushedAfterV1[4]->eventId)->toBe($v2)
+        ->and($pushedAfterV1[4]->queue)->toBe('domain-inventory')
+        ->and(recoveryRow($v2)->blocked_event_id)->toBeNull()
+        ->and(recoveryRow($v2)->dispatched_at)->not->toBeNull()
+        ->and(recoveryRow($v3)->blocked_event_id)->toBe($v2)
+        ->and(recoveryRow($v3)->dispatched_at)->toBeNull();
+
+    // Completing v2 automatically wakes up v3 in the domino chain.
+    runRecoveryJob($pushedAfterV1[4]);
+
+    $pushedAfterV2 = Queue::pushed(DeliverDomainEvent::class)->values();
+    expect(recoveryRow($v2)->processed_at)->not->toBeNull()
+        ->and($pushedAfterV2)->toHaveCount(6)
+        ->and($pushedAfterV2[5]->eventId)->toBe($v3)
+        ->and(recoveryRow($v3)->blocked_event_id)->toBeNull();
+
+    runRecoveryJob($pushedAfterV2[5]);
+    expect(recoveryRow($v3)->processed_at)->not->toBeNull();
+});
+
+test('block fast-path recovers missed completion race and tolerates Redis outage on auto-unblock', function () {
+    config(['pos.fast_outbox_dispatch' => true, 'pos.domain_queue' => 'domain']);
+
+    $v1 = recoveryEvent(1, 555);
+    $v2 = recoveryEvent(2, 555);
+    recoveryReceipts($v1);
+    DB::table('domain_outbox')->where('id', $v1)->update(['processed_at' => now()]);
+
+    $delivery2 = (string) Str::uuid();
+    DB::table('domain_outbox')->where('id', $v2)->update(['active_delivery_id' => $delivery2]);
+
+    // Simulate v2 hitting block() right after v1 already committed processed_at.
+    app(DomainEventRecovery::class)->block($v2, $delivery2, new AggregateEventNotReady($v1, InventoryEventConsumer::class));
+
+    expect(Queue::pushed(DeliverDomainEvent::class))->toHaveCount(1)
+        ->and(recoveryRow($v2)->blocked_event_id)->toBeNull()
+        ->and(recoveryRow($v2)->active_delivery_id)->not->toBeNull();
+
+    // Now test best-effort resilience if Redis is unavailable during auto-unblock.
+    $p1 = recoveryEvent(1, 556);
+    $p2 = recoveryEvent(2, 556);
+    $p1Delivery = (string) Str::uuid();
+    DB::table('domain_outbox')->where('id', $p1)->update(['active_delivery_id' => $p1Delivery]);
+    DB::table('domain_outbox')->where('id', $p2)->update([
+        'blocked_event_id' => $p1,
+        'blocked_consumer' => InventoryEventConsumer::class,
+    ]);
+
+    Queue::swap(Mockery::mock(Factory::class, function ($mock): void {
+        $mock->shouldReceive('connection')->with('redis')->andThrow(new RuntimeException('Redis unavailable'));
+    }));
+
+    runRecoveryJob(new DeliverDomainEvent($p1, $p1Delivery));
+
+    expect(recoveryRow($p1)->processed_at)->not->toBeNull()
+        ->and(recoveryRow($p2)->blocked_event_id)->toBe($p1)
+        ->and(recoveryRow($p2)->dispatched_at)->toBeNull();
+});
+
+test('deferred broadcast nudge pushes only after complete commits and discards on failure block or stale delivery', function () {
+    config(['pos.fast_outbox_dispatch' => true, 'broadcasting.default' => 'reverb']);
+
+    $product = Product::factory()->withRecipe(10)->create();
+    $order = app(SubmitOrder::class)->handle([
+        'order_type' => 'takeaway',
+        'customer_name' => 'Broadcast deferral',
+        'cart' => [['id' => $product->id, 'qty' => 1]],
+    ], idempotencyKey: (string) Str::uuid(), deviceId: '11111111-1111-4111-8111-111111111111');
+
+    $submitted = DB::table('domain_outbox')->where('event_name', 'OrderSubmitted')->first();
+    $broadcastCountsAtReceipts = [];
+    $watchReceipts = true;
+
+    DB::listen(function (QueryExecuted $query) use (&$watchReceipts, &$broadcastCountsAtReceipts, $submitted): void {
+        if (! $watchReceipts || ! str_starts_with($query->sql, 'insert into `domain_event_receipts`')
+            || ! in_array($submitted->id, $query->bindings, true)) {
+            return;
+        }
+
+        $broadcastCountsAtReceipts[] = Queue::pushed(DeliverBroadcast::class)->count();
+    });
+
+    try {
+        runRecoveryJob(new DeliverDomainEvent($submitted->id, $submitted->active_delivery_id));
+    } finally {
+        $watchReceipts = false;
+    }
+
+    // Projection consumer (3rd receipt) committed broadcast_outbox, yet DeliverBroadcast waited for complete().
+    expect($broadcastCountsAtReceipts)->toBe([0, 0, 0, 0, 0])
+        ->and(recoveryRow($submitted->id)->processed_at)->not->toBeNull()
+        ->and(Queue::pushed(DeliverBroadcast::class))->toHaveCount(1);
+
+    // Case 2: AggregateEventNotReady on 4th consumer discards deferred broadcast nudge.
+    Queue::fake();
+    $blockedOrder = app(SubmitOrder::class)->handle([
+        'order_type' => 'takeaway',
+        'customer_name' => 'Blocked at 4th consumer',
+        'cart' => [['id' => $product->id, 'qty' => 1]],
+    ], idempotencyKey: (string) Str::uuid(), deviceId: '11111111-1111-4111-8111-111111111111');
+
+    $v1 = DB::table('domain_outbox')->where('aggregate_id', $blockedOrder->id)->where('event_name', 'OrderSubmitted')->first();
+    // Predecessor v1 has receipts 1..3 only, missing OrderNotificationConsumer (4th).
+    recoveryReceipts($v1->id, [
+        InventoryEventConsumer::class,
+        OrderEventConsumer::class,
+        OrderProjectionConsumer::class,
+    ]);
+
+    // Insert a v2 event on the same order directly to test consumer-3 commit followed by consumer-4 block.
+    $v2Id = (string) Str::uuid();
+    $v2Delivery = (string) Str::uuid();
+    DB::table('domain_outbox')->insert([
+        'id' => $v2Id,
+        'event_name' => 'OrderAwaitingVerification',
+        'schema_version' => 1,
+        'aggregate_type' => $v1->aggregate_type,
+        'aggregate_id' => $blockedOrder->id,
+        'aggregate_version' => 2,
+        'correlation_id' => $v2Id,
+        'payload' => json_encode(['order_id' => $blockedOrder->id], JSON_THROW_ON_ERROR),
+        'occurred_at' => now(),
+        'active_delivery_id' => $v2Delivery,
+    ]);
+
+    runRecoveryJob(new DeliverDomainEvent($v2Id, $v2Delivery));
+
+    expect(recoveryRow($v2Id)->blocked_event_id)->toBe($v1->id)
+        ->and(recoveryRow($v2Id)->blocked_consumer)->toBe(OrderNotificationConsumer::class)
+        ->and(DB::table('broadcast_outbox')->where('source_event_id', $v2Id)->value('dispatched_at'))->toBeNull()
+        ->and(Queue::pushed(DeliverBroadcast::class))->toHaveCount(0);
+
+    // Case 3: Exception on 5th consumer discards deferred broadcast nudge.
+    Queue::fake();
+    $errOrder = app(SubmitOrder::class)->handle([
+        'order_type' => 'takeaway',
+        'customer_name' => 'Error at 5th consumer',
+        'cart' => [['id' => $product->id, 'qty' => 1]],
+    ], idempotencyKey: (string) Str::uuid(), deviceId: '11111111-1111-4111-8111-111111111111');
+
+    $errEvent = DB::table('domain_outbox')->where('aggregate_id', $errOrder->id)->where('event_name', 'OrderSubmitted')->first();
+    $failFifth = true;
+
+    DB::listen(function (QueryExecuted $query) use (&$failFifth, $errEvent): void {
+        if (! $failFifth || ! str_starts_with($query->sql, 'insert into `domain_event_receipts`')
+            || ! in_array($errEvent->id, $query->bindings, true)
+            || ! in_array(IngredientNotificationConsumer::class, $query->bindings, true)) {
+            return;
+        }
+
+        $failFifth = false;
+        throw new RuntimeException('Simulated 5th consumer failure');
+    });
+
+    try {
+        expect(fn () => runRecoveryJob(new DeliverDomainEvent($errEvent->id, $errEvent->active_delivery_id)))
+            ->toThrow(RuntimeException::class, 'Simulated 5th consumer failure');
+    } finally {
+        $failFifth = false;
+    }
+
+    expect(recoveryRow($errEvent->id)->processed_at)->toBeNull()
+        ->and(recoveryRow($errEvent->id)->last_failed_consumer)->toBe(IngredientNotificationConsumer::class)
+        ->and(DB::table('broadcast_outbox')->where('source_event_id', $errEvent->id)->value('dispatched_at'))->toBeNull()
+        ->and(Queue::pushed(DeliverBroadcast::class))->toHaveCount(0);
+
+    // Case 4: Stale delivery identity before complete() discards deferred broadcast nudge.
+    Queue::fake();
+    $staleOrder = app(SubmitOrder::class)->handle([
+        'order_type' => 'takeaway',
+        'customer_name' => 'Stale before complete',
+        'cart' => [['id' => $product->id, 'qty' => 1]],
+    ], idempotencyKey: (string) Str::uuid(), deviceId: '11111111-1111-4111-8111-111111111111');
+
+    $staleEvent = DB::table('domain_outbox')->where('aggregate_id', $staleOrder->id)->where('event_name', 'OrderSubmitted')->first();
+    $invalidateBeforeComplete = true;
+
+    DB::listen(function (QueryExecuted $query) use (&$invalidateBeforeComplete, $staleEvent): void {
+        if (! $invalidateBeforeComplete || ! str_starts_with($query->sql, 'insert into `domain_event_receipts`')
+            || ! in_array($staleEvent->id, $query->bindings, true)
+            || ! in_array(IngredientNotificationConsumer::class, $query->bindings, true)) {
+            return;
+        }
+
+        $invalidateBeforeComplete = false;
+        DB::afterCommit(fn () => DB::table('domain_outbox')->where('id', $staleEvent->id)->update(['active_delivery_id' => (string) Str::uuid()]));
+    });
+
+    try {
+        runRecoveryJob(new DeliverDomainEvent($staleEvent->id, $staleEvent->active_delivery_id));
+    } finally {
+        $invalidateBeforeComplete = false;
+    }
+
+    expect(recoveryRow($staleEvent->id)->processed_at)->toBeNull()
+        ->and(Queue::pushed(DeliverBroadcast::class))->toHaveCount(0);
+
+    // Case 5: Direct DispatchBroadcasts::nudge outside ProcessDomainEvent still dispatches immediately after commit.
+    Queue::fake();
+    $directIntentId = DB::table('broadcast_outbox')->where('source_event_id', $staleEvent->id)->value('id');
+    DispatchBroadcasts::nudge($directIntentId);
+    Queue::assertPushed(DeliverBroadcast::class, 1);
 });

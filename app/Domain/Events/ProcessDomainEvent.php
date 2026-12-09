@@ -2,6 +2,7 @@
 
 namespace App\Domain\Events;
 
+use App\Console\Commands\DispatchBroadcasts;
 use App\Domain\Inventory\IngredientNotificationConsumer;
 use App\Domain\Inventory\InventoryEventConsumer;
 use App\Domain\Orders\OrderEventConsumer;
@@ -23,42 +24,63 @@ final class ProcessDomainEvent
 
     public function process(string $eventId, ?string $deliveryId = null): void
     {
-        $row = DB::transaction(fn () => DB::table('domain_outbox')->where('id', $eventId)->lockForUpdate()->first());
-        if (! $this->recovery->canProcess($row, $deliveryId)) {
-            return;
-        }
-
         $consumerName = null;
         $completed = false;
+        $event = null;
+        $previousEventId = null;
+        $readyPredecessors = [];
+        $consumers = [
+            $this->inventory,
+            $this->orders,
+            $this->projections,
+            $this->notifications,
+            $this->ingredientNotifications,
+        ];
+
         RecordDomainEvent::beginFastDispatchDeferral();
+        DispatchBroadcasts::beginDeferral();
 
         try {
-            $event = DomainEvent::fromRow($row);
-            $previousEventId = null;
-            $readyPredecessors = [];
-
-            if ($event->aggregateVersion > 1) {
-                $previousEventId = DB::table('domain_outbox')
-                    ->where('aggregate_type', $event->aggregateType)
-                    ->where('aggregate_id', $event->aggregateId)
-                    ->where('aggregate_version', $event->aggregateVersion - 1)
-                    ->value('id');
-
-                if ($previousEventId !== null) {
-                    $readyPredecessors = array_fill_keys(
-                        DB::table('domain_event_receipts')->where('event_id', $previousEventId)->pluck('consumer')->all(),
-                        true,
-                    );
-                }
-            }
-
-            foreach ([$this->inventory, $this->orders, $this->projections, $this->notifications, $this->ingredientNotifications] as $consumer) {
+            foreach ($consumers as $index => $consumer) {
                 $consumerName = $consumer::class;
-                $continue = DB::transaction(function () use ($consumer, $event, $deliveryId, $previousEventId, &$readyPredecessors): bool {
-                    $current = DB::table('domain_outbox')->where('id', $event->id)->lockForUpdate()->first();
+                $continue = DB::transaction(function () use (
+                    $index,
+                    $consumer,
+                    $eventId,
+                    $deliveryId,
+                    &$event,
+                    &$previousEventId,
+                    &$readyPredecessors,
+                ): bool {
+                    $query = DB::table('domain_outbox')->where('id', $eventId);
+                    if ($index > 0) {
+                        $query->select(['processed_at', 'quarantined_at', 'next_attempt_at', 'active_delivery_id']);
+                    }
+
+                    $current = $query->lockForUpdate()->first();
                     if (! $this->recovery->canProcess($current, $deliveryId)) {
                         return false;
                     }
+
+                    if ($index === 0) {
+                        $event = DomainEvent::fromRow($current);
+
+                        if ($event->aggregateVersion > 1) {
+                            $previousEventId = DB::table('domain_outbox')
+                                ->where('aggregate_type', $event->aggregateType)
+                                ->where('aggregate_id', $event->aggregateId)
+                                ->where('aggregate_version', $event->aggregateVersion - 1)
+                                ->value('id');
+
+                            if ($previousEventId !== null) {
+                                $readyPredecessors = array_fill_keys(
+                                    DB::table('domain_event_receipts')->where('event_id', $previousEventId)->pluck('consumer')->all(),
+                                    true,
+                                );
+                            }
+                        }
+                    }
+
                     $name = $consumer::class;
 
                     if (DB::table('domain_event_receipts')->where('event_id', $event->id)->where('consumer', $name)->exists()) {
@@ -89,8 +111,7 @@ final class ProcessDomainEvent
                 }
             }
 
-            $this->recovery->complete($eventId, $deliveryId);
-            $completed = true;
+            $completed = $this->recovery->complete($eventId, $deliveryId);
         } catch (AggregateEventNotReady $exception) {
             throw $exception;
         } catch (Throwable $exception) {
@@ -100,8 +121,11 @@ final class ProcessDomainEvent
         } finally {
             if ($completed) {
                 RecordDomainEvent::flushFastDispatchDeferral();
+                DispatchBroadcasts::flushDeferral();
+                $this->recovery->dispatchUnblockedDependents($eventId);
             } else {
                 RecordDomainEvent::discardFastDispatchDeferral();
+                DispatchBroadcasts::discardDeferral();
             }
         }
     }

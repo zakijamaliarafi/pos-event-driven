@@ -11,9 +11,33 @@ use Throwable;
 
 final class DispatchBroadcasts extends Command
 {
+    /** @var list<list<string>> */
+    private static array $deferredFrames = [];
+
     protected $signature = 'broadcasts:dispatch {--limit=100}';
 
     protected $description = 'Queue pending order and inventory broadcasts for recoverable delivery';
+
+    public static function beginDeferral(): void
+    {
+        self::$deferredFrames[] = [];
+    }
+
+    public static function flushDeferral(): void
+    {
+        $ids = array_pop(self::$deferredFrames);
+
+        if ($ids === null || $ids === []) {
+            return;
+        }
+
+        self::nudgeMany(array_values(array_unique($ids)));
+    }
+
+    public static function discardDeferral(): void
+    {
+        array_pop(self::$deferredFrames);
+    }
 
     public static function nudge(string $id): void
     {
@@ -21,9 +45,30 @@ final class DispatchBroadcasts extends Command
             return;
         }
 
-        DB::afterCommit(function () use ($id): void {
+        if (self::$deferredFrames !== []) {
+            $frameIndex = array_key_last(self::$deferredFrames);
+            self::$deferredFrames[$frameIndex][] = $id;
+
+            return;
+        }
+
+        self::nudgeMany([$id]);
+    }
+
+    /**
+     * @param  list<string>  $ids
+     */
+    private static function nudgeMany(array $ids): void
+    {
+        if ($ids === []) {
+            return;
+        }
+
+        DB::afterCommit(function () use ($ids): void {
             try {
-                self::dispatchIntent($id);
+                foreach ($ids as $id) {
+                    self::dispatchIntent($id);
+                }
             } catch (Throwable) {
                 // Best-effort fast path; broadcasts:dispatch recovers unsent intents.
             }
