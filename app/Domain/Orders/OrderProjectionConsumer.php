@@ -16,9 +16,10 @@ final class OrderProjectionConsumer
             return;
         }
 
-        $order = Order::query()
+        $order = DB::table('orders')
             ->select(['id', 'order_number', 'status', 'customer_name', 'table_number', 'total_amount', 'version', 'created_at'])
-            ->find($event->aggregateId);
+            ->where('id', $event->aggregateId)
+            ->first();
 
         if (! $order) {
             return;
@@ -35,7 +36,7 @@ final class OrderProjectionConsumer
         }
 
         $paidAt = $current?->paid_at;
-        if ($paidAt === null && in_array($order->status, ['awaiting_payment', 'completed'], true)) {
+        if ($paidAt === null && ($order->status === 'completed' || $event->name === 'CashPaymentRecorded')) {
             $paidAt = DB::table('cash_payments')->where('order_id', $order->id)->value('created_at');
         }
 

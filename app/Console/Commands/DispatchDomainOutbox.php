@@ -21,8 +21,8 @@ final class DispatchDomainOutbox extends Command
                 ->limit(max(1, min(1000, (int) $this->option('limit'))))->pluck('id');
             $queued = 0;
 
-            foreach ($ids as $id) {
-                $queued += $recovery->dispatchEvent($id);
+            foreach (array_chunk($ids->all(), 100) as $chunk) {
+                $queued += $recovery->dispatchEvents($chunk);
             }
 
             $this->components->info("Queued {$queued} domain events.");

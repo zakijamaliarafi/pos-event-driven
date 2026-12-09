@@ -28,7 +28,7 @@
     $unsuccessful = in_array($order->status, ['rejected', 'cancelled'], true);
 @endphp
 
-<article {{ $attributes->class('rounded-2xl border bg-pos-surface p-4 sm:p-5 '.($highlighted ? 'border-pos-action ring-2 ring-pos-action/20' : 'border-pos-border')) }} data-test="tracked-order-{{ $order->id }}">
+<article {{ $attributes->class('rounded-2xl border bg-pos-surface p-4 sm:p-5 '.($highlighted ? 'border-pos-action ring-2 ring-pos-action/20' : 'border-pos-border')) }} data-test="tracked-order-{{ $order->id }}" data-order-status="{{ $order->status }}">
     @if($highlighted)<p class="mb-2 text-xs font-semibold text-pos-link">Pesanan terbaru Anda</p>@endif
     <div class="flex flex-wrap items-start justify-between gap-3">
         <div class="min-w-0">

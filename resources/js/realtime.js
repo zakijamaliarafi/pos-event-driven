@@ -47,6 +47,15 @@ function shouldHandleOrderChange(payload) {
         return ['awaiting_verification', 'verifying', 'ready', 'awaiting_payment', 'completed', 'rejected', 'cancelled'].includes(status);
     }
 
+    const cashierPage = document.querySelector('[data-cashier-page]');
+    if (cashierPage) {
+        if (cashierPage.dataset.cashierFilter === 'payable') {
+            return ['awaiting_verification', 'awaiting_payment', 'completed', 'rejected', 'cancelled'].includes(status);
+        }
+
+        return status !== 'awaiting_inventory' && status !== 'verifying';
+    }
+
     if (document.querySelector('[data-manager-inventory]')) {
         return status === 'completed' || status === 'rejected';
     }

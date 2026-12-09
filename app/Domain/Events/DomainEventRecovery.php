@@ -3,6 +3,7 @@
 namespace App\Domain\Events;
 
 use App\Jobs\DeliverDomainEvent;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -55,21 +56,116 @@ final class DomainEventRecovery
 
     public function isRowEligible(?object $row): bool
     {
+        $now = now();
+
+        return $this->isRowEligibleAt($row, $now, $now->copy()->subMinute());
+    }
+
+    public function dispatchEvent(string $id): int
+    {
+        return $this->dispatchEvents([$id]);
+    }
+
+    /**
+     * Dispatch multiple eligible domain events in a single transaction, preserving caller order.
+     *
+     * @param  list<string>  $ids
+     */
+    public function dispatchEvents(array $ids): int
+    {
+        $ids = array_values(array_unique($ids));
+        if ($ids === []) {
+            return 0;
+        }
+
+        return DB::transaction(function () use ($ids): int {
+            $rows = DB::table('domain_outbox')
+                ->select([
+                    'id',
+                    'event_name',
+                    'processed_at',
+                    'quarantined_at',
+                    'next_attempt_at',
+                    'dispatched_at',
+                    'blocked_event_id',
+                    'blocked_consumer',
+                    'active_delivery_id',
+                ])
+                ->whereIn('id', $ids)
+                ->orderBy('sequence')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
+            if ($rows->isEmpty()) {
+                return 0;
+            }
+
+            $blockedEventIds = $rows->pluck('blocked_event_id')->filter()->unique()->values()->all();
+            $readyBlockedReceipts = [];
+            if ($blockedEventIds !== []) {
+                foreach (DB::table('domain_event_receipts')
+                    ->select(['event_id', 'consumer'])
+                    ->whereIn('event_id', $blockedEventIds)
+                    ->get() as $receipt) {
+                    $readyBlockedReceipts[$receipt->event_id.'|'.$receipt->consumer] = true;
+                }
+            }
+
+            $now = now();
+            $staleBefore = $now->copy()->subMinute();
+            $dispatched = 0;
+
+            foreach ($ids as $id) {
+                $row = $rows->get($id);
+                if (! $this->isRowEligibleAt($row, $now, $staleBefore, $readyBlockedReceipts)) {
+                    continue;
+                }
+
+                $deliveryId = $row->active_delivery_id ?? (string) Str::uuid();
+                $queue = $this->queueForEvent($row->event_name);
+                $job = new DeliverDomainEvent($id, $deliveryId, $queue);
+                $job->onConnection('redis')->beforeCommit();
+                Queue::connection('redis')->push($job, '', $queue);
+
+                DB::table('domain_outbox')->where('id', $id)->update([
+                    'active_delivery_id' => $deliveryId,
+                    'dispatched_at' => $now,
+                    'attempts' => DB::raw('attempts + 1'),
+                    'next_attempt_at' => null,
+                    'blocked_event_id' => null,
+                    'blocked_consumer' => null,
+                ]);
+
+                $dispatched++;
+            }
+
+            return $dispatched;
+        });
+    }
+
+    /**
+     * @param  array<string, true>|null  $readyBlockedReceipts
+     */
+    private function isRowEligibleAt(?object $row, CarbonInterface $now, CarbonInterface $staleBefore, ?array $readyBlockedReceipts = null): bool
+    {
         if ($row === null || $row->processed_at !== null || $row->quarantined_at !== null) {
             return false;
         }
-
-        $now = now();
 
         if ($row->next_attempt_at !== null && ! Carbon::parse($row->next_attempt_at)->lessThanOrEqualTo($now)) {
             return false;
         }
 
-        if ($row->dispatched_at !== null && ! Carbon::parse($row->dispatched_at)->lessThan($now->copy()->subMinute())) {
+        if ($row->dispatched_at !== null && ! Carbon::parse($row->dispatched_at)->lessThan($staleBefore)) {
             return false;
         }
 
         if ($row->blocked_event_id !== null) {
+            if ($readyBlockedReceipts !== null) {
+                return isset($readyBlockedReceipts[$row->blocked_event_id.'|'.$row->blocked_consumer]);
+            }
+
             return DB::table('domain_event_receipts')
                 ->where('event_id', $row->blocked_event_id)
                 ->where('consumer', $row->blocked_consumer)
@@ -77,33 +173,6 @@ final class DomainEventRecovery
         }
 
         return true;
-    }
-
-    public function dispatchEvent(string $id): int
-    {
-        return DB::transaction(function () use ($id): int {
-            $row = DB::table('domain_outbox')->where('id', $id)->lockForUpdate()->first();
-            if (! $this->isRowEligible($row)) {
-                return 0;
-            }
-
-            $deliveryId = $row->active_delivery_id ?? (string) Str::uuid();
-            $queue = $this->queueForEvent($row->event_name);
-            $job = new DeliverDomainEvent($id, $deliveryId, $queue);
-            $job->onConnection('redis')->beforeCommit();
-            Queue::connection('redis')->push($job, '', $queue);
-
-            DB::table('domain_outbox')->where('id', $id)->update([
-                'active_delivery_id' => $deliveryId,
-                'dispatched_at' => now(),
-                'attempts' => DB::raw('attempts + 1'),
-                'next_attempt_at' => null,
-                'blocked_event_id' => null,
-                'blocked_consumer' => null,
-            ]);
-
-            return 1;
-        });
     }
 
     public function queueForEvent(string $eventName): string
@@ -235,12 +304,9 @@ final class DomainEventRecovery
                     static fn (object $row): bool => $row->event_name !== 'IngredientStockChanged',
                 );
 
-                foreach ($priority->merge($stock) as $dependent) {
-                    try {
-                        $this->dispatchEvent($dependent->id);
-                    } catch (Throwable) {
-                        // Best-effort fast path; domain:dispatch-outbox recovers eligible rows.
-                    }
+                $orderedIds = $priority->merge($stock)->pluck('id')->all();
+                if ($orderedIds !== []) {
+                    $this->dispatchEvents($orderedIds);
                 }
             } catch (Throwable) {
                 // Best-effort fast path; domain:dispatch-outbox recovers eligible rows.

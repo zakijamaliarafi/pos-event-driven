@@ -6,6 +6,7 @@ use App\Domain\Events\DomainEvent;
 use App\Models\Order;
 use App\Models\User;
 use App\Notifications\PosOrderNotification;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
 use Ramsey\Uuid\Uuid;
 
@@ -26,7 +27,14 @@ final class OrderNotificationConsumer
             return;
         }
 
-        $order = Order::query()->select(['id', 'order_number'])->findOrFail($event->payload['order_id']);
+        $order = DB::table('orders')
+            ->select(['id', 'order_number'])
+            ->where('id', $event->payload['order_id'])
+            ->first();
+
+        if (! $order) {
+            throw (new ModelNotFoundException)->setModel(Order::class, [$event->payload['order_id']]);
+        }
         $recipientIds = User::idsWithRole($role);
 
         if ($recipientIds === []) {

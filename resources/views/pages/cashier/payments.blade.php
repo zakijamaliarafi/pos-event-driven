@@ -346,7 +346,7 @@ new class extends Component {
 };
 ?>
 
-<div class="min-h-screen bg-pos-canvas text-pos-ink lg:grid lg:grid-cols-[minmax(0,1fr)_24rem] xl:grid-cols-[minmax(0,1fr)_27rem]" x-data="cashierWorkspace()" data-cashier-page>
+<div class="min-h-screen bg-pos-canvas text-pos-ink lg:grid lg:grid-cols-[minmax(0,1fr)_24rem] xl:grid-cols-[minmax(0,1fr)_27rem]" x-data="cashierWorkspace()" data-cashier-page data-cashier-filter="{{ $orderFilter }}">
     @php
         $cashierPayload = ['orders' => $cashierClientOrders, 'serverSelectedId' => $selectedOrder?->id, 'zeroMoney' => $zeroMoneyText];
     @endphp

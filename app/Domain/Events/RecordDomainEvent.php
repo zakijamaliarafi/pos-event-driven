@@ -123,10 +123,7 @@ final class RecordDomainEvent
 
         DB::afterCommit(function () use ($ids): void {
             try {
-                $recovery = app(DomainEventRecovery::class);
-                foreach ($ids as $id) {
-                    $recovery->dispatchEvent($id);
-                }
+                app(DomainEventRecovery::class)->dispatchEvents($ids);
             } catch (Throwable) {
                 // Best-effort fast path; domain:dispatch-outbox recovers pending rows.
             }

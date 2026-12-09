@@ -816,3 +816,62 @@ test('deferred broadcast nudge pushes only after complete commits and discards o
     DispatchBroadcasts::nudge($directIntentId);
     Queue::assertPushed(DeliverBroadcast::class, 1);
 });
+
+test('batched domain and broadcast dispatch commits multiple eligible items in a single transaction', function () {
+    config([
+        'pos.fast_outbox_dispatch' => false,
+        'pos.domain_queue' => 'domain',
+        'pos.broadcast_queue' => 'default',
+        'broadcasting.default' => 'reverb',
+    ]);
+
+    $first = recoveryEvent();
+    $second = recoveryEvent();
+    $blocked = recoveryEvent(2, 8888);
+    DB::table('domain_outbox')->where('id', $blocked)->update([
+        'blocked_event_id' => $first,
+        'blocked_consumer' => InventoryEventConsumer::class,
+    ]);
+
+    $dispatched = app(DomainEventRecovery::class)->dispatchEvents([$second, $first, $blocked, $second]);
+    expect($dispatched)->toBe(2);
+
+    $jobs = Queue::pushed(DeliverDomainEvent::class)->values();
+    expect($jobs)->toHaveCount(2)
+        ->and($jobs[0]->eventId)->toBe($second)
+        ->and($jobs[1]->eventId)->toBe($first)
+        ->and(recoveryRow($first)->dispatched_at)->not->toBeNull()
+        ->and(recoveryRow($second)->dispatched_at)->not->toBeNull()
+        ->and(recoveryRow($blocked)->dispatched_at)->toBeNull();
+
+    $intentA = (string) Str::uuid();
+    $intentB = (string) Str::uuid();
+    $intentSent = (string) Str::uuid();
+    $now = now();
+    foreach ([
+        [$intentA, 'k1', null],
+        [$intentB, 'k2', null],
+        [$intentSent, 'k3', $now],
+    ] as [$intentId, $key, $sentAt]) {
+        DB::table('broadcast_outbox')->insert([
+            'id' => $intentId,
+            'source_event_id' => $first,
+            'message_key' => $key,
+            'event_name' => 'order.changed',
+            'broadcast_connection' => 'reverb',
+            'channels' => json_encode(['private-staff.orders']),
+            'payload' => json_encode(['order_id' => 1, 'status' => 'pending']),
+            'sent_at' => $sentAt,
+            'created_at' => $now,
+        ]);
+    }
+
+    $sentCount = DispatchBroadcasts::dispatchIntents([$intentB, $intentA, $intentSent, $intentB]);
+    expect($sentCount)->toBe(2);
+
+    $broadcastJobs = Queue::pushed(DeliverBroadcast::class)->values();
+    expect($broadcastJobs)->toHaveCount(2)
+        ->and($broadcastJobs[0]->intentId)->toBe($intentB)
+        ->and($broadcastJobs[1]->intentId)->toBe($intentA)
+        ->and(DB::table('broadcast_outbox')->where('id', $intentSent)->value('dispatched_at'))->toBeNull();
+});

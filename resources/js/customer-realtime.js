@@ -15,6 +15,18 @@ function scheduleCustomerOrderRefresh() {
     }, 100);
 }
 
+function handleCustomerOrderChange(orderId, payload) {
+    const status = payload?.status;
+    if (status) {
+        const card = document.querySelector(`[data-test="tracked-order-${orderId}"]`);
+        if (card && card.dataset.orderStatus === status) {
+            return;
+        }
+    }
+
+    scheduleCustomerOrderRefresh();
+}
+
 function subscribeToOrder(orderId) {
     const id = Number(orderId);
 
@@ -24,7 +36,7 @@ function subscribeToOrder(orderId) {
 
     subscribedOrders.add(id);
     window.Echo.private(`customer.order.${id}`)
-        .listen('.order.changed', scheduleCustomerOrderRefresh);
+        .listen('.order.changed', (payload) => handleCustomerOrderChange(id, payload));
 }
 
 function subscribeToVisibleOrders() {

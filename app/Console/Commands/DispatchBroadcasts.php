@@ -66,9 +66,7 @@ final class DispatchBroadcasts extends Command
 
         DB::afterCommit(function () use ($ids): void {
             try {
-                foreach ($ids as $id) {
-                    self::dispatchIntent($id);
-                }
+                self::dispatchIntents($ids);
             } catch (Throwable) {
                 // Best-effort fast path; broadcasts:dispatch recovers unsent intents.
             }
@@ -89,28 +87,58 @@ final class DispatchBroadcasts extends Command
 
     public static function dispatchIntent(string $id): int
     {
-        return DB::transaction(function () use ($id): int {
-            $row = DB::table('broadcast_outbox')
+        return self::dispatchIntents([$id]);
+    }
+
+    /**
+     * Dispatch multiple unsent broadcast intents in a single transaction, preserving caller order.
+     *
+     * @param  list<string>  $ids
+     */
+    public static function dispatchIntents(array $ids): int
+    {
+        $ids = array_values(array_unique($ids));
+        if ($ids === []) {
+            return 0;
+        }
+
+        return DB::transaction(function () use ($ids): int {
+            $rows = DB::table('broadcast_outbox')
                 ->select(['id', 'event_name', 'sent_at', 'dispatched_at'])
-                ->where('id', $id)
+                ->whereIn('id', $ids)
+                ->orderBy('sequence')
                 ->lockForUpdate()
-                ->first();
+                ->get()
+                ->keyBy('id');
 
-            if ($row === null || $row->sent_at !== null) {
+            if ($rows->isEmpty()) {
                 return 0;
             }
 
-            if ($row->dispatched_at !== null && ! Carbon::parse($row->dispatched_at)->lessThan(now()->subMinute())) {
-                return 0;
+            $now = now();
+            $staleBefore = $now->copy()->subMinute();
+            $dispatched = 0;
+
+            foreach ($ids as $id) {
+                $row = $rows->get($id);
+                if ($row === null || $row->sent_at !== null) {
+                    continue;
+                }
+
+                if ($row->dispatched_at !== null && ! Carbon::parse($row->dispatched_at)->lessThan($staleBefore)) {
+                    continue;
+                }
+
+                DeliverBroadcast::dispatch($row->id, self::queueForEvent($row->event_name))->onConnection('redis');
+                DB::table('broadcast_outbox')->where('id', $row->id)->update([
+                    'dispatched_at' => $now,
+                    'attempts' => DB::raw('attempts + 1'),
+                ]);
+
+                $dispatched++;
             }
 
-            DeliverBroadcast::dispatch($row->id, self::queueForEvent($row->event_name))->onConnection('redis');
-            DB::table('broadcast_outbox')->where('id', $row->id)->update([
-                'dispatched_at' => now(),
-                'attempts' => DB::raw('attempts + 1'),
-            ]);
-
-            return 1;
+            return $dispatched;
         });
     }
 
@@ -128,8 +156,8 @@ final class DispatchBroadcasts extends Command
 
             $queued = 0;
 
-            foreach ($ids as $id) {
-                $queued += self::dispatchIntent($id);
+            foreach (array_chunk($ids->all(), 100) as $chunk) {
+                $queued += self::dispatchIntents($chunk);
             }
 
             $this->components->info("Queued {$queued} broadcasts.");
